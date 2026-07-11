@@ -1,0 +1,671 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import CanvasView from './CanvasView'
+import PropertiesPanel from './PropertiesPanel'
+import LayersPanel from './LayersPanel'
+import { exportSvg, importSvgString } from './svgio'
+import { applyBoolean } from './booleanOps'
+import {
+  createShape, cloneShape, translateShape, scaleShapeFrom, renderedBounds,
+  shapeToPathShape, expandGroupIds, newId,
+} from './model'
+import { deleteAnchors } from './pathUtils'
+import { svgToRaster, downloadBlob, isSvgFile } from '../lib/convert'
+
+const MAIN_TOOLS = [
+  { id: 'select', key: 'V', label: '선택', icon: '◮' },
+  { id: 'node', key: 'A', label: '노드(앵커) 편집', icon: '△' },
+  { id: 'pen', key: 'P', label: '펜', icon: '✒' },
+  { id: 'pencil', key: 'N', label: '연필(자유곡선)', icon: '✏' },
+]
+const SHAPE_TOOLS = [
+  { id: 'rect', key: 'R', label: '사각형', icon: '▭' },
+  { id: 'ellipse', key: 'E', label: '원', icon: '◯' },
+  { id: 'line', key: 'L', label: '선', icon: '╱' },
+]
+const TEXT_TOOL = { id: 'text', key: 'T', label: '텍스트', icon: 'T' }
+const ALL_TOOLS = [...MAIN_TOOLS, ...SHAPE_TOOLS, TEXT_TOOL]
+const TOOL_KEYS = Object.fromEntries(ALL_TOOLS.map((t) => [t.key.toLowerCase(), t.id]))
+const SHAPE_IDS = SHAPE_TOOLS.map((t) => t.id)
+
+const INITIAL_DOC = { width: 1000, height: 700, shapes: [] }
+
+export default function EditorTab() {
+  const [doc, setDoc] = useState(INITIAL_DOC)
+  const [selIds, setSelIds] = useState([])
+  const [tool, setTool] = useState('select')
+  const [nodeSel, setNodeSel] = useState([])
+  const [view, setView] = useState({ x: 40, y: 40, scale: 0.8 })
+  const [status, setStatus] = useState('')
+  const [codeOpen, setCodeOpen] = useState(false)
+  const [codeText, setCodeText] = useState('')
+  const [lastShape, setLastShape] = useState('rect')
+  const [sideOpen, setSideOpen] = useState(true)
+  const [fileMenuOpen, setFileMenuOpen] = useState(false)
+  const penApiRef = useRef(null)
+
+  useEffect(() => {
+    if (SHAPE_IDS.includes(tool)) setLastShape(tool)
+  }, [tool])
+
+  const fileInputRef = useRef(null)
+  const sizeRef = useRef({ w: 800, h: 600 })
+  const clipboardRef = useRef([])
+  const fittedRef = useRef(false)
+  const historyRef = useRef({ stack: [INITIAL_DOC], idx: 0, lastOp: null, lastTime: 0 })
+  const docRef = useRef(doc)
+  docRef.current = doc
+
+  // ---- 히스토리 ----
+  const onChange = useCallback((next, { commit = true, opKey } = {}) => {
+    setDoc(next)
+    if (!commit) return
+    const h = historyRef.current
+    const now = Date.now()
+    // 연속된 같은 종류의 변경(색상 드래그 등)은 마지막 항목을 교체
+    if (opKey && h.lastOp === opKey && now - h.lastTime < 800 && h.idx > 0) {
+      h.stack[h.idx] = next
+    } else {
+      h.stack = h.stack.slice(0, h.idx + 1)
+      h.stack.push(next)
+      if (h.stack.length > 100) h.stack.shift()
+      h.idx = h.stack.length - 1
+    }
+    h.lastOp = opKey || null
+    h.lastTime = now
+  }, [])
+
+  function restore(idx) {
+    const h = historyRef.current
+    h.idx = idx
+    h.lastOp = null
+    const d = h.stack[idx]
+    setDoc(d)
+    setNodeSel([])
+    setSelIds((ids) => ids.filter((id) => d.shapes.some((s) => s.id === id)))
+  }
+  const undo = () => historyRef.current.idx > 0 && restore(historyRef.current.idx - 1)
+  const redo = () =>
+    historyRef.current.idx < historyRef.current.stack.length - 1 &&
+    restore(historyRef.current.idx + 1)
+
+  // 펜 툴로 점을 찍는 중이면 문서 히스토리 대신 펜 포인트를 되돌린다
+  const doUndo = () => {
+    if (penApiRef.current?.active && penApiRef.current.undo()) return
+    undo()
+  }
+  const doRedo = () => {
+    if (penApiRef.current?.active && penApiRef.current.redo()) return
+    redo()
+  }
+
+  const selectedShapes = doc.shapes.filter((s) => selIds.includes(s.id))
+
+  // ---- 공용 편집 헬퍼 ----
+  function updateShapes(ids, patchFn, opKey) {
+    const next = {
+      ...docRef.current,
+      shapes: docRef.current.shapes.map((s) => (ids.includes(s.id) ? patchFn(s) : s)),
+    }
+    onChange(next, { commit: true, opKey })
+  }
+
+  const updateStyle = (patch, opKey) =>
+    updateShapes(selIds, (s) => ({ ...s, ...structuredClone(patch) }), opKey)
+
+  const setShapeProps = (id, patch, opKey) =>
+    updateShapes([id], (s) => ({ ...s, ...patch }), opKey)
+
+  function setBoundsProp(prop, value) {
+    const s = selectedShapes[0]
+    if (!s) return
+    const b = renderedBounds(s)
+    let next
+    if (prop === 'x') next = translateShape(s, value - b.x, 0)
+    else if (prop === 'y') next = translateShape(s, 0, value - b.y)
+    else if (prop === 'w' && b.w > 0.01 && value > 0)
+      next = scaleShapeFrom(s, value / b.w, 1, b.x, b.y)
+    else if (prop === 'h' && b.h > 0.01 && value > 0)
+      next = scaleShapeFrom(s, 1, value / b.h, b.x, b.y)
+    if (next) updateShapes([s.id], () => next, 'bounds-' + prop)
+  }
+
+  // ---- 액션 ----
+  function removeSelected() {
+    if (tool === 'node' && nodeSel.length && selIds.length === 1) {
+      const s = docRef.current.shapes.find((x) => x.id === selIds[0])
+      if (s?.type === 'path') {
+        const sels = new Set(nodeSel.map((n) => n.si + ':' + n.ai))
+        const subpaths = deleteAnchors(s.subpaths, sels)
+        setNodeSel([])
+        if (!subpaths.length) {
+          onChange(
+            { ...docRef.current, shapes: docRef.current.shapes.filter((x) => x.id !== s.id) },
+            { opKey: 'delete' }
+          )
+          setSelIds([])
+        } else {
+          updateShapes([s.id], (x) => ({ ...x, subpaths }), 'delete-anchor')
+        }
+        return
+      }
+    }
+    if (!selIds.length) return
+    onChange(
+      { ...docRef.current, shapes: docRef.current.shapes.filter((s) => !selIds.includes(s.id)) },
+      { opKey: 'delete' }
+    )
+    setSelIds([])
+    setNodeSel([])
+  }
+
+  function duplicateSelected() {
+    if (!selectedShapes.length) return
+    const gidMap = new Map()
+    const clones = selectedShapes.map((s) => {
+      const c = cloneShape(translateShape(s, 16, 16))
+      if (c.groupId) {
+        if (!gidMap.has(c.groupId)) gidMap.set(c.groupId, 'g' + newId())
+        c.groupId = gidMap.get(c.groupId)
+      }
+      return c
+    })
+    onChange(
+      { ...docRef.current, shapes: [...docRef.current.shapes, ...clones] },
+      { opKey: 'duplicate' }
+    )
+    setSelIds(clones.map((c) => c.id))
+  }
+
+  function copySelected() {
+    if (selectedShapes.length) clipboardRef.current = structuredClone(selectedShapes)
+  }
+
+  function pasteClipboard() {
+    if (!clipboardRef.current.length) return
+    const gidMap = new Map()
+    const clones = clipboardRef.current.map((s) => {
+      const c = cloneShape(translateShape(s, 16, 16))
+      if (c.groupId) {
+        if (!gidMap.has(c.groupId)) gidMap.set(c.groupId, 'g' + newId())
+        c.groupId = gidMap.get(c.groupId)
+      }
+      return c
+    })
+    onChange(
+      { ...docRef.current, shapes: [...docRef.current.shapes, ...clones] },
+      { opKey: 'paste' }
+    )
+    setSelIds(clones.map((c) => c.id))
+  }
+
+  function groupSelected() {
+    if (selIds.length < 2) return
+    const gid = 'g' + newId()
+    // 멤버를 인접하게 재배치 (첫 멤버 위치에)
+    const shapes = docRef.current.shapes
+    const members = shapes.filter((s) => selIds.includes(s.id)).map((s) => ({ ...s, groupId: gid }))
+    const rest = shapes.filter((s) => !selIds.includes(s.id))
+    const firstIdx = shapes.findIndex((s) => selIds.includes(s.id))
+    const before = rest.slice(0, Math.min(firstIdx, rest.length))
+    const after = rest.slice(Math.min(firstIdx, rest.length))
+    onChange({ ...docRef.current, shapes: [...before, ...members, ...after] }, { opKey: 'group' })
+    setStatus(`그룹 생성 (${members.length}개)`)
+  }
+
+  function ungroupSelected() {
+    updateShapes(selIds, (s) => {
+      const c = { ...s }
+      delete c.groupId
+      return c
+    }, 'ungroup')
+    setStatus('그룹 해제')
+  }
+
+  function convertToPath() {
+    updateShapes(selIds, (s) => {
+      if (!['rect', 'ellipse', 'line'].includes(s.type)) return s
+      return shapeToPathShape(s) || s
+    }, 'to-path')
+    setStatus('패스로 변환 완료 — 노드(A) 툴로 편집하세요')
+  }
+
+  function runBoolean(op) {
+    const shapes = docRef.current.shapes
+    const targets = shapes.filter(
+      (s) => selIds.includes(s.id) && s.type !== 'text' && s.type !== 'image'
+    )
+    if (targets.length < 2) return
+    const result = applyBoolean(targets, op)
+    if (!result) {
+      setStatus('패스파인더 연산 실패')
+      return
+    }
+    const targetIds = new Set(targets.map((s) => s.id))
+    const firstIdx = shapes.findIndex((s) => targetIds.has(s.id))
+    const nextShapes = shapes.filter((s) => !targetIds.has(s.id))
+    nextShapes.splice(firstIdx, 0, result)
+    onChange({ ...docRef.current, shapes: nextShapes }, { opKey: 'boolean' })
+    setSelIds([result.id])
+    setNodeSel([])
+  }
+
+  // ---- 레이어 패널 액션 ----
+  function addLayer() {
+    const d = docRef.current
+    const shape = createShape('rect', {
+      x: d.width / 2 - 60, y: d.height / 2 - 45, w: 120, h: 90,
+    })
+    const shapes = [...d.shapes]
+    // 선택된 레이어 바로 위, 선택이 없으면 맨 위
+    const selIdxs = shapes
+      .map((s, i) => (selIds.includes(s.id) ? i : -1))
+      .filter((i) => i >= 0)
+    const at = selIdxs.length ? Math.max(...selIdxs) + 1 : shapes.length
+    shapes.splice(at, 0, shape)
+    onChange({ ...d, shapes }, { opKey: 'add-layer' })
+    setSelIds([shape.id])
+    setStatus('새 레이어 추가 — 도형을 그리거나 속성에서 수정하세요')
+  }
+
+  function duplicateLayers() {
+    const shapes = docRef.current.shapes
+    const sel = shapes.filter((s) => selIds.includes(s.id))
+    if (!sel.length) return
+    const gidMap = new Map()
+    const clones = sel.map((s) => {
+      const c = cloneShape(s)
+      c.name = s.name + ' 복사'
+      if (c.groupId) {
+        if (!gidMap.has(c.groupId)) gidMap.set(c.groupId, 'g' + newId())
+        c.groupId = gidMap.get(c.groupId)
+      }
+      return c
+    })
+    const next = [...shapes]
+    const lastIdx = Math.max(...sel.map((s) => shapes.indexOf(s)))
+    next.splice(lastIdx + 1, 0, ...clones)
+    onChange({ ...docRef.current, shapes: next }, { opKey: 'layer-dup' })
+    setSelIds(clones.map((c) => c.id))
+  }
+
+  function selectAll() {
+    setSelIds(doc.shapes.filter((s) => !s.locked && s.visible).map((s) => s.id))
+  }
+
+  function reorderShape(id, dir) {
+    const shapes = [...docRef.current.shapes]
+    const i = shapes.findIndex((s) => s.id === id)
+    const j = i + dir
+    if (i < 0 || j < 0 || j >= shapes.length) return
+    ;[shapes[i], shapes[j]] = [shapes[j], shapes[i]]
+    onChange({ ...docRef.current, shapes }, { opKey: 'reorder' })
+  }
+
+  // ---- 파일 입출력 ----
+  function newDocument() {
+    if (
+      docRef.current.shapes.length &&
+      !window.confirm('새 문서를 만들까요? 현재 작업 내용이 지워집니다. (Ctrl+Z로 되돌릴 수 있어요)')
+    )
+      return
+    onChange(
+      { width: docRef.current.width, height: docRef.current.height, shapes: [] },
+      { opKey: 'new-doc' }
+    )
+    setSelIds([])
+    setNodeSel([])
+    setTool('select')
+    setStatus('새 문서를 시작했습니다')
+  }
+
+  async function handleOpenFile(file) {
+    if (!file) return
+    try {
+      if (isSvgFile(file)) {
+        const imported = importSvgString(await file.text())
+        if (!docRef.current.shapes.length) {
+          const next = { ...imported }
+          onChange(next, { opKey: 'import' })
+          fittedRef.current = false
+          fitView(next)
+        } else {
+          onChange(
+            { ...docRef.current, shapes: [...docRef.current.shapes, ...imported.shapes] },
+            { opKey: 'import' }
+          )
+        }
+        setSelIds(imported.shapes.map((s) => s.id))
+        setStatus(`SVG 불러오기: 도형 ${imported.shapes.length}개`)
+      } else {
+        const dataUrl = await new Promise((res, rej) => {
+          const r = new FileReader()
+          r.onload = () => res(r.result)
+          r.onerror = rej
+          r.readAsDataURL(file)
+        })
+        const img = await new Promise((res, rej) => {
+          const im = new Image()
+          im.onload = () => res(im)
+          im.onerror = rej
+          im.src = dataUrl
+        })
+        const k = Math.min(1, (docRef.current.width * 0.8) / img.naturalWidth,
+          (docRef.current.height * 0.8) / img.naturalHeight)
+        const shape = createShape('image', {
+          x: 20, y: 20, w: img.naturalWidth * k, h: img.naturalHeight * k,
+        }, { href: dataUrl })
+        onChange(
+          { ...docRef.current, shapes: [...docRef.current.shapes, shape] },
+          { opKey: 'import' }
+        )
+        setSelIds([shape.id])
+      }
+    } catch (e) {
+      setStatus('불러오기 실패: ' + e.message)
+    }
+  }
+
+  function saveSvg() {
+    const svg = exportSvg(doc)
+    downloadBlob(new Blob([svg], { type: 'image/svg+xml' }), 'drawing.svg')
+  }
+
+  async function savePng() {
+    try {
+      const blob = await svgToRaster(exportSvg(doc), { format: 'png', scale: 2 })
+      downloadBlob(blob, 'drawing.png')
+    } catch (e) {
+      setStatus('PNG 내보내기 실패: ' + e.message)
+    }
+  }
+
+  function openCode() {
+    setCodeText(exportSvg(doc))
+    setCodeOpen(true)
+  }
+
+  function applyCode() {
+    try {
+      const imported = importSvgString(codeText)
+      onChange(imported, { opKey: 'code-apply' })
+      setSelIds([])
+      setNodeSel([])
+      setCodeOpen(false)
+      fittedRef.current = false
+      fitView(imported)
+    } catch (e) {
+      setStatus(e.message)
+    }
+  }
+
+  // ---- 뷰 ----
+  function fitView(d = docRef.current) {
+    const { w, h } = sizeRef.current
+    const k = Math.min((w - 100) / d.width, (h - 100) / d.height, 2)
+    const scale = Math.max(0.05, k)
+    setView({
+      x: (w - d.width * scale) / 2,
+      y: (h - d.height * scale) / 2,
+      scale,
+    })
+  }
+
+  const onSize = useCallback((size) => {
+    sizeRef.current = size
+    if (!fittedRef.current && size.w > 0) {
+      fittedRef.current = true
+      fitView()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  function zoomBy(factor) {
+    const { w, h } = sizeRef.current
+    setView((v) => {
+      const k = Math.min(32, Math.max(0.05, v.scale * factor))
+      const wx = (w / 2 - v.x) / v.scale
+      const wy = (h / 2 - v.y) / v.scale
+      return { x: w / 2 - wx * k, y: h / 2 - wy * k, scale: k }
+    })
+  }
+
+  // ---- 키보드 ----
+  useEffect(() => {
+    function onKey(e) {
+      if (/^(input|textarea|select)$/i.test(e.target.tagName) || e.target.isContentEditable) return
+      const k = e.key.toLowerCase()
+      if (e.ctrlKey || e.metaKey) {
+        if (k === 'z') {
+          e.preventDefault()
+          if (e.shiftKey) doRedo()
+          else doUndo()
+        } else if (k === 'y') {
+          e.preventDefault()
+          doRedo()
+        } else if (k === 'c') {
+          e.preventDefault()
+          copySelected()
+        } else if (k === 'v') {
+          e.preventDefault()
+          pasteClipboard()
+        } else if (k === 'd') {
+          e.preventDefault()
+          duplicateSelected()
+        } else if (k === 'g') {
+          e.preventDefault()
+          if (e.shiftKey) ungroupSelected()
+          else groupSelected()
+        } else if (k === 'a') {
+          e.preventDefault()
+          selectAll()
+        }
+        return
+      }
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        e.preventDefault()
+        removeSelected()
+        return
+      }
+      if (e.key.startsWith('Arrow')) {
+        if (!selIds.length) return
+        e.preventDefault()
+        const step = e.shiftKey ? 10 : 1
+        const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0
+        const dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0
+        updateShapes(selIds, (s) => translateShape(s, dx, dy), 'nudge')
+        return
+      }
+      if (e.key === 'Escape') {
+        setSelIds([])
+        setNodeSel([])
+        return
+      }
+      if (TOOL_KEYS[k]) setTool(TOOL_KEYS[k])
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  })
+
+  return (
+    <div className="editor">
+      <div className="editor-topbar">
+        <div className="toolbar-group">
+          <div className="menu-wrap">
+            <button onClick={() => setFileMenuOpen((v) => !v)}>파일 ▾</button>
+            {fileMenuOpen && (
+              <>
+                <div className="menu-backdrop" onClick={() => setFileMenuOpen(false)} />
+                <div className="menu">
+                  {[
+                    ['새 문서', newDocument],
+                    ['불러오기 (SVG/이미지)', () => fileInputRef.current?.click()],
+                    ['SVG 저장', saveSvg],
+                    ['PNG 저장', savePng],
+                  ].map(([label, fn]) => (
+                    <button
+                      key={label}
+                      onClick={() => {
+                        setFileMenuOpen(false)
+                        fn()
+                      }}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
+          <input
+            ref={fileInputRef} type="file"
+            accept=".svg,image/svg+xml,.png,.jpg,.jpeg,.gif,.bmp,.webp"
+            style={{ display: 'none' }}
+            onChange={(e) => {
+              handleOpenFile(e.target.files[0])
+              e.target.value = ''
+            }}
+          />
+          <button onClick={openCode}>코드</button>
+        </div>
+        <div className="toolbar-group">
+          <button onClick={doUndo} title="실행 취소 (Ctrl+Z)">↩</button>
+          <button onClick={doRedo} title="다시 실행 (Ctrl+Y)">↪</button>
+        </div>
+        <div className="toolbar-group">
+          <label>캔버스</label>
+          <input
+            type="number" min={1} value={doc.width}
+            onChange={(e) => onChange({ ...doc, width: Math.max(1, +e.target.value) }, { opKey: 'canvas-size' })}
+          />
+          ×
+          <input
+            type="number" min={1} value={doc.height}
+            onChange={(e) => onChange({ ...doc, height: Math.max(1, +e.target.value) }, { opKey: 'canvas-size' })}
+          />
+        </div>
+        <div className="toolbar-group">
+          <button onClick={() => zoomBy(1 / 1.25)}>−</button>
+          <span className="zoom-label">{Math.round(view.scale * 100)}%</span>
+          <button onClick={() => zoomBy(1.25)}>+</button>
+          <button onClick={() => fitView()}>맞춤</button>
+        </div>
+      </div>
+
+      <div className="editor-body">
+        <div className="editor-tools">
+          {MAIN_TOOLS.map((t) => (
+            <button
+              key={t.id}
+              className={'tool-btn' + (tool === t.id ? ' active' : '')}
+              title={`${t.label} (${t.key})`}
+              onClick={() => setTool(t.id)}
+            >
+              {t.icon}
+            </button>
+          ))}
+          <div className="tool-flyout-wrap">
+            <button
+              className={'tool-btn' + (SHAPE_IDS.includes(tool) ? ' active' : '')}
+              title={`도형: ${SHAPE_TOOLS.find((t) => t.id === lastShape)?.label} (${SHAPE_TOOLS.find((t) => t.id === lastShape)?.key}) — 다른 도형은 마우스 올려 선택`}
+              onClick={() => setTool(lastShape)}
+            >
+              {SHAPE_TOOLS.find((t) => t.id === lastShape)?.icon}
+              <span className="flyout-corner" />
+            </button>
+            <div className="tool-flyout">
+              {SHAPE_TOOLS.map((t) => (
+                <button
+                  key={t.id}
+                  className={'tool-btn' + (tool === t.id ? ' active' : '')}
+                  title={`${t.label} (${t.key})`}
+                  onClick={() => setTool(t.id)}
+                >
+                  {t.icon}
+                  <span className="flyout-label">{t.label}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+          <button
+            className={'tool-btn' + (tool === TEXT_TOOL.id ? ' active' : '')}
+            title={`${TEXT_TOOL.label} (${TEXT_TOOL.key})`}
+            onClick={() => setTool(TEXT_TOOL.id)}
+          >
+            {TEXT_TOOL.icon}
+          </button>
+        </div>
+
+        <CanvasView
+          doc={doc} onChange={onChange}
+          selIds={selIds} setSelIds={setSelIds}
+          tool={tool} setTool={setTool}
+          nodeSel={nodeSel} setNodeSel={setNodeSel}
+          view={view} setView={setView}
+          onSize={onSize} onStatus={setStatus}
+          penApiRef={penApiRef}
+        />
+
+        <button
+          className="side-toggle"
+          title={sideOpen ? '패널 접기' : '패널 펼치기'}
+          onClick={() => setSideOpen((v) => !v)}
+        >
+          {sideOpen ? '▶' : '◀'}
+        </button>
+
+        <div className="editor-side" style={sideOpen ? undefined : { display: 'none' }}>
+          <PropertiesPanel
+            shapes={selectedShapes}
+            updateStyle={updateStyle}
+            setShapeProps={setShapeProps}
+            setBoundsProp={setBoundsProp}
+            actions={{
+              boolean: runBoolean,
+              group: groupSelected,
+              ungroup: ungroupSelected,
+              toPath: convertToPath,
+              duplicate: duplicateSelected,
+              remove: removeSelected,
+              selectAll,
+            }}
+          />
+          <LayersPanel
+            shapes={doc.shapes}
+            selIds={selIds}
+            setSelIds={(ids) => {
+              setSelIds(expandGroupIds(doc.shapes, ids))
+              setNodeSel([])
+            }}
+            updateShape={setShapeProps}
+            reorder={reorderShape}
+            onAdd={addLayer}
+            onDuplicate={duplicateLayers}
+            onRemove={removeSelected}
+          />
+        </div>
+      </div>
+
+      <div className="editor-status">{status}</div>
+
+      {codeOpen && (
+        <div className="modal-backdrop" onClick={() => setCodeOpen(false)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <div className="panel-title">SVG 코드</div>
+            <textarea
+              value={codeText}
+              onChange={(e) => setCodeText(e.target.value)}
+              spellCheck={false}
+            />
+            <div className="prop-actions">
+              <button onClick={() => navigator.clipboard.writeText(codeText).then(() => setStatus('코드 복사됨'))}>
+                복사
+              </button>
+              <button onClick={applyCode}>적용 (문서 교체)</button>
+              <button onClick={() => setCodeOpen(false)}>닫기</button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
