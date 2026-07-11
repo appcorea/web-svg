@@ -32,3 +32,19 @@ npm run build   # 프로덕션 빌드
 ```
 
 참고: Dropbox 등 동기화 폴더에서의 캐시 잠금을 피하려고 Vite 캐시는 OS 임시 폴더에 둔다 (vite.config.js `cacheDir`).
+
+## 사용한 오픈소스
+
+이 프로젝트는 아래 오픈소스 라이브러리 덕분에 만들어졌습니다.
+
+| 라이브러리 | 용도 | 라이선스 | 출처 |
+|---|---|---|---|
+| [React](https://react.dev) | UI 프레임워크 | MIT | Meta Platforms, Inc. |
+| [ImageTracer.js](https://github.com/jankovicsandras/imagetracerjs) | 비트맵 → SVG 벡터화 | Unlicense (퍼블릭 도메인) | András Jankovics |
+| [Paper.js](http://paperjs.org) | 패스 불리언 연산(패스파인더) | MIT | Jürg Lehni & Jonathan Puckey |
+| [svgpath](https://github.com/fontello/svgpath) | SVG 패스 파싱/변환 | MIT | Vitaly Puzrin (fontello) |
+| [JSZip](https://stuk.github.io/jszip/) | ZIP 생성 (배치 다운로드) | MIT | Stuart Knightley |
+| [FileSaver.js](https://github.com/eligrey/FileSaver.js) | 파일 저장 | MIT | Eli Grey |
+| [Vite](https://vite.dev) | 빌드 도구 | MIT | Evan You & Vite 기여자 |
+
+각 라이브러리의 전체 라이선스 문서는 `node_modules/<패키지>/LICENSE` 에서 확인할 수 있습니다.

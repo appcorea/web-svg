@@ -57,6 +57,48 @@
   overflow: hidden;
 }
 
+.credits-btn {
+  margin-left: auto;
+  font-size: 12px;
+}
+
+.credits-modal {
+  padding: 0 0 4px;
+}
+
+.credits-intro {
+  padding: 0 12px;
+  margin: 4px 0 10px;
+}
+
+.credits-table {
+  margin: 0 12px;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.credits-table th,
+.credits-table td {
+  text-align: left;
+  padding: 6px 12px 6px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.credits-table th {
+  color: var(--muted);
+  font-weight: 600;
+  font-size: 12px;
+}
+
+.credits-table a {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.credits-table a:hover {
+  text-decoration: underline;
+}
+
 /* ---------- 공용 컨트롤 ---------- */
 button {
   background: var(--panel-2);
