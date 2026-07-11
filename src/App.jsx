@@ -2,6 +2,7 @@ import { useState } from 'react'
 import ConvertTab from './components/ConvertTab'
 import BatchTab from './components/BatchTab'
 import EditorTab from './editor/EditorTab'
+import { version } from '../package.json'
 import './App.css'
 
 const TABS = [
@@ -27,7 +28,9 @@ function App() {
   return (
     <div className="app">
       <header className="app-header">
-        <h1>SVG Studio</h1>
+        <h1>
+          SVG Studio <span className="version">v{version}</span>
+        </h1>
         <nav className="tabs">
           {TABS.map((t) => (
             <button

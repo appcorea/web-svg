@@ -24,6 +24,13 @@
   letter-spacing: 0.5px;
 }
 
+.version {
+  font-size: 10px;
+  font-weight: 400;
+  color: var(--muted);
+  letter-spacing: 0;
+}
+
 .tabs {
   display: flex;
   gap: 4px;
