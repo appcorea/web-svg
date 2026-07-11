@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import {
-  rasterToSvg, svgToRaster, isSvgFile, isRasterFile, downloadBlob, formatBytes,
+  rasterToSvg, imageToRaster, isSvgFile, isImageFile,
+  extForFormat, downloadBlob, formatBytes,
 } from '../lib/convert'
 import {
-  TraceOptions, RasterOutOptions, DEFAULT_TRACE, DEFAULT_RASTER_OUT, traceOptionsFrom,
+  TraceOptions, ImageOutOptions, DEFAULT_TRACE, DEFAULT_RASTER_OUT, traceOptionsFrom,
 } from './OptionControls'
 
 export default function ConvertTab() {
@@ -15,6 +16,8 @@ export default function ConvertTab() {
   const [trace, setTrace] = useState(DEFAULT_TRACE)
   const [rasterOut, setRasterOut] = useState(DEFAULT_RASTER_OUT)
   const [showCode, setShowCode] = useState(false)
+  // 래스터 입력일 때: 'vectorize'(→SVG) 또는 'format'(→PNG/JPG/…/PDF)
+  const [rasterMode, setRasterMode] = useState('vectorize')
   const inputRef = useRef(null)
 
   // URL 정리
@@ -23,7 +26,7 @@ export default function ConvertTab() {
 
   function handleFile(f) {
     if (!f) return
-    if (!isSvgFile(f) && !isRasterFile(f)) {
+    if (!isImageFile(f)) {
       setError('지원하지 않는 파일 형식입니다. (SVG, PNG, JPG, GIF, BMP, WEBP)')
       return
     }
@@ -39,15 +42,8 @@ export default function ConvertTab() {
     setBusy(true)
     setError('')
     try {
-      if (isSvgFile(file)) {
-        const blob = await svgToRaster(file, rasterOut)
-        const ext = rasterOut.format === 'jpeg' ? 'jpg' : rasterOut.format
-        setResult({
-          blob,
-          url: URL.createObjectURL(blob),
-          name: file.name.replace(/\.svg$/i, '') + '.' + ext,
-        })
-      } else {
+      // 래스터 → SVG 벡터화
+      if (!isSvgFile(file) && rasterMode === 'vectorize') {
         const svgText = await rasterToSvg(file, traceOptionsFrom(trace))
         const blob = new Blob([svgText], { type: 'image/svg+xml' })
         setResult({
@@ -55,6 +51,15 @@ export default function ConvertTab() {
           url: URL.createObjectURL(blob),
           name: file.name.replace(/\.[^.]+$/, '') + '.svg',
           svgText,
+        })
+      } else {
+        // SVG/래스터 → PNG/JPG/WEBP/PDF (포맷 변환)
+        const blob = await imageToRaster(file, rasterOut)
+        const ext = extForFormat(rasterOut.format)
+        setResult({
+          blob,
+          url: rasterOut.format === 'pdf' ? null : URL.createObjectURL(blob),
+          name: file.name.replace(/\.[^.]+$/, '') + '.' + ext,
         })
       }
     } catch (e) {
@@ -65,6 +70,7 @@ export default function ConvertTab() {
   }
 
   const isSvg = file && isSvgFile(file)
+  const isRaster = file && !isSvg
 
   return (
     <div className="panel">
@@ -92,16 +98,39 @@ export default function ConvertTab() {
         />
       </div>
 
-      {file && !isSvg && (
+      {isRaster && (
         <>
-          <p className="hint">이미지 → SVG 벡터화 — 슬라이더로 정교함을 조절한 뒤 적용을 누르세요</p>
-          <TraceOptions value={trace} onChange={setTrace} />
+          <div className="seg">
+            <button
+              className={'seg-btn' + (rasterMode === 'vectorize' ? ' active' : '')}
+              onClick={() => { setRasterMode('vectorize'); setResult(null) }}
+            >
+              SVG로 벡터화
+            </button>
+            <button
+              className={'seg-btn' + (rasterMode === 'format' ? ' active' : '')}
+              onClick={() => { setRasterMode('format'); setResult(null) }}
+            >
+              포맷 변환 (PNG/JPG/PDF)
+            </button>
+          </div>
+          {rasterMode === 'vectorize' ? (
+            <>
+              <p className="hint">이미지 → SVG 벡터화 — 슬라이더로 정교함을 조절한 뒤 적용을 누르세요</p>
+              <TraceOptions value={trace} onChange={setTrace} />
+            </>
+          ) : (
+            <>
+              <p className="hint">이미지 → PNG/JPG/WEBP/PDF 포맷 변환</p>
+              <ImageOutOptions value={rasterOut} onChange={setRasterOut} />
+            </>
+          )}
         </>
       )}
-      {file && isSvg && (
+      {isSvg && (
         <>
-          <p className="hint">SVG → 이미지 변환</p>
-          <RasterOutOptions value={rasterOut} onChange={setRasterOut} />
+          <p className="hint">SVG → PNG/JPG/WEBP/PDF 변환</p>
+          <ImageOutOptions value={rasterOut} onChange={setRasterOut} />
         </>
       )}
 
@@ -138,7 +167,13 @@ export default function ConvertTab() {
             <div className="preview-label">
               결과: {result.name} ({formatBytes(result.blob.size)})
             </div>
-            <img src={result.url} alt="변환 결과 미리보기" />
+            {result.url ? (
+              <img src={result.url} alt="변환 결과 미리보기" />
+            ) : (
+              <div className="pdf-result">
+                📄 PDF 생성 완료 — 다운로드로 저장하세요
+              </div>
+            )}
           </div>
         )}
       </div>

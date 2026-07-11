@@ -6,7 +6,7 @@ import { exportSvg, importSvgString } from './svgio'
 import { applyBoolean } from './booleanOps'
 import {
   createShape, cloneShape, translateShape, scaleShapeFrom, renderedBounds,
-  shapeToPathShape, expandGroupIds, newId,
+  unionBounds, shapeToPathShape, expandGroupIds, newId,
 } from './model'
 import { deleteAnchors, simplifySubpaths, countAnchors } from './pathUtils'
 import { svgToRaster, downloadBlob, isSvgFile } from '../lib/convert'
@@ -45,6 +45,7 @@ export default function EditorTab() {
   const [lastShape, setLastShape] = useState('rect')
   const [sideOpen, setSideOpen] = useState(true)
   const [fileMenuOpen, setFileMenuOpen] = useState(false)
+  const [fitMargin, setFitMargin] = useState(1)
   const penApiRef = useRef(null)
 
   useEffect(() => {
@@ -444,6 +445,51 @@ export default function EditorTab() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  // ---- 캔버스/내용 맞춤 ----
+  function contentBounds() {
+    const shapes = docRef.current.shapes
+    if (!shapes.length) return null
+    return unionBounds(shapes.map(renderedBounds))
+  }
+
+  // 캔버스 크기를 내용 경계 + 여백에 맞추고, 내용을 여백 위치로 이동
+  function fitCanvasToContent() {
+    const b = contentBounds()
+    if (!b) {
+      setStatus('맞출 내용이 없습니다')
+      return
+    }
+    const m = fitMargin
+    const d = docRef.current
+    const next = {
+      width: Math.max(1, Math.round(b.w + m * 2)),
+      height: Math.max(1, Math.round(b.h + m * 2)),
+      shapes: d.shapes.map((s) => translateShape(s, m - b.x, m - b.y)),
+    }
+    onChange(next)
+    fitView(next)
+    setStatus(`캔버스를 내용에 맞춤: ${next.width}×${next.height} (여백 ${m}px)`)
+  }
+
+  // 내용을 비율 유지하며 캔버스 안(여백 제외)에 꽉 차게 확대/축소 + 가운데 정렬
+  function fitContentToCanvas() {
+    const b = contentBounds()
+    if (!b || b.w < 0.01 || b.h < 0.01) {
+      setStatus('맞출 내용이 없습니다')
+      return
+    }
+    const d = docRef.current
+    const m = Math.min(fitMargin, (d.width - 1) / 2, (d.height - 1) / 2)
+    const k = Math.min((d.width - m * 2) / b.w, (d.height - m * 2) / b.h)
+    const dx = (d.width - b.w * k) / 2 - b.x * k
+    const dy = (d.height - b.h * k) / 2 - b.y * k
+    const shapes = d.shapes.map((s) =>
+      translateShape(scaleShapeFrom(s, k, k, 0, 0), dx, dy)
+    )
+    onChange({ ...d, shapes })
+    setStatus(`내용을 캔버스에 맞춤: ×${k.toFixed(2)} (여백 ${m}px)`)
+  }
+
   function zoomBy(factor) {
     const { w, h } = sizeRef.current
     setView((v) => {
@@ -573,6 +619,20 @@ export default function EditorTab() {
           <span className="zoom-label">{Math.round(view.scale * 100)}%</span>
           <button onClick={() => zoomBy(1.25)}>+</button>
           <button onClick={() => fitView()}>맞춤</button>
+        </div>
+        <div className="toolbar-group">
+          <button onClick={fitCanvasToContent} title="캔버스 크기를 내용 경계 + 여백에 맞게 잘라냅니다">
+            캔버스→내용
+          </button>
+          <button onClick={fitContentToCanvas} title="내용을 비율 유지하며 캔버스 안에 여백을 두고 꽉 차게 키우거나 줄입니다">
+            내용→캔버스
+          </button>
+          <label>여백</label>
+          <input
+            type="number" min={0} value={fitMargin}
+            onChange={(e) => setFitMargin(Math.max(0, +e.target.value))}
+            title="맞춤 시 남길 여백 (px)"
+          />
         </div>
       </div>
 

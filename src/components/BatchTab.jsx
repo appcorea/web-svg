@@ -1,9 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import JSZip from 'jszip'
 import { saveAs } from 'file-saver'
-import { rasterToSvg, svgToRaster, isSvgFile, isRasterFile, formatBytes } from '../lib/convert'
 import {
-  TraceOptions, RasterOutOptions, DEFAULT_TRACE, DEFAULT_RASTER_OUT, traceOptionsFrom,
+  rasterToSvg, imageToRaster, isSvgFile, isRasterFile, isImageFile,
+  extForFormat, formatBytes,
+} from '../lib/convert'
+import {
+  TraceOptions, RasterOutOptions,
+  DEFAULT_TRACE, DEFAULT_RASTER_OUT, traceOptionsFrom,
 } from './OptionControls'
 
 const MODES = [
@@ -17,9 +21,16 @@ const MODES = [
   {
     id: 'toRaster',
     label: 'SVG → 이미지',
-    desc: 'SVG를 PNG/JPG/WEBP 이미지로 변환',
+    desc: 'SVG를 PNG/JPG/WEBP/PDF로 변환',
     accept: '.svg,image/svg+xml',
     match: isSvgFile,
+  },
+  {
+    id: 'format',
+    label: '포맷 변환',
+    desc: '이미지(SVG/PNG/JPG/GIF/BMP/WEBP)를 PNG/JPG/WEBP/PDF로 일괄 변환',
+    accept: '.svg,image/svg+xml,.png,.jpg,.jpeg,.gif,.bmp,.webp',
+    match: isImageFile,
   },
 ]
 
@@ -42,7 +53,7 @@ export default function BatchTab() {
     () => () => {
       if (preview) {
         URL.revokeObjectURL(preview.origUrl)
-        URL.revokeObjectURL(preview.resultUrl)
+        if (preview.resultUrl) URL.revokeObjectURL(preview.resultUrl)
       }
     },
     [preview]
@@ -84,16 +95,17 @@ export default function BatchTab() {
   }
 
   async function convertOne(file) {
-    if (mode === 'toRaster') {
-      const blob = await svgToRaster(file, rasterOut)
-      const ext = rasterOut.format === 'jpeg' ? 'jpg' : rasterOut.format
-      return { blob, name: file.name.replace(/\.svg$/i, '') + '.' + ext }
+    if (mode === 'toSvg') {
+      const svgstr = await rasterToSvg(file, traceOptionsFrom(trace))
+      return {
+        blob: new Blob([svgstr], { type: 'image/svg+xml' }),
+        name: file.name.replace(/\.[^.]+$/, '') + '.svg',
+      }
     }
-    const svgstr = await rasterToSvg(file, traceOptionsFrom(trace))
-    return {
-      blob: new Blob([svgstr], { type: 'image/svg+xml' }),
-      name: file.name.replace(/\.[^.]+$/, '') + '.svg',
-    }
+    // toRaster(SVG 전용) / format(모든 이미지) 모두 imageToRaster 로 처리
+    const blob = await imageToRaster(file, rasterOut)
+    const ext = extForFormat(rasterOut.format)
+    return { blob, name: file.name.replace(/\.[^.]+$/, '') + '.' + ext }
   }
 
   // 선택한 샘플 파일 하나만 현재 설정으로 변환해 미리보기
@@ -103,11 +115,13 @@ export default function BatchTab() {
     setPreviewBusy(true)
     try {
       const { blob, name } = await convertOne(file)
+      const isPdf = mode !== 'toSvg' && rasterOut.format === 'pdf'
       setPreview({
         origUrl: URL.createObjectURL(file),
         origName: file.name,
         origSize: file.size,
-        resultUrl: URL.createObjectURL(blob),
+        resultUrl: isPdf ? null : URL.createObjectURL(blob),
+        isPdf,
         name,
         size: blob.size,
       })
@@ -273,7 +287,11 @@ export default function BatchTab() {
             <div className="preview-label">
               결과: {preview.name} ({formatBytes(preview.size)})
             </div>
-            <img src={preview.resultUrl} alt="변환 결과 미리보기" />
+            {preview.resultUrl ? (
+              <img src={preview.resultUrl} alt="변환 결과 미리보기" />
+            ) : (
+              <div className="pdf-result">📄 PDF — 전체 변환 후 ZIP에서 확인하세요</div>
+            )}
           </div>
         </div>
       )}

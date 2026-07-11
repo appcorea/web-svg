@@ -143,6 +143,11 @@ button.mini {
   font-size: 12px;
 }
 
+button.mini.active {
+  background: var(--accent);
+  color: #fff;
+}
+
 input,
 select,
 textarea {
@@ -307,6 +312,20 @@ input[type='range'] {
   margin: 0 auto;
   background:
     conic-gradient(#333 0 25%, #444 0 50%, #333 0 75%, #444 0) 0 0 / 16px 16px;
+  border-radius: 4px;
+}
+
+.pdf-result {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 120px;
+  padding: 24px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 14px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px dashed var(--border);
   border-radius: 4px;
 }
 
