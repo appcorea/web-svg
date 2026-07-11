@@ -7,8 +7,10 @@ import {
   nearestOnSubpaths,
   insertAnchorAt,
   toggleAnchorType,
+  deleteAnchors,
   simplifyPoints,
-  pointsToSmoothSubpath,
+  simplifySubpaths,
+  trimStrokeSeam,
 } from './pathUtils'
 import {
   createShape,
@@ -35,6 +37,8 @@ const HANDLE_CURSORS = {
 }
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v))
+
+const NODE_TOOLS = ['node', 'node-add', 'node-del']
 
 function GradientDefs({ shapes }) {
   const grads = shapes.filter((s) => s.visible && isGradient(s.fill))
@@ -264,7 +268,7 @@ export default function CanvasView({
     [selectedShapes]
   )
   const nodeShape =
-    tool === 'node' && selIds.length === 1
+    NODE_TOOLS.includes(tool) && selIds.length === 1
       ? doc.shapes.find((s) => s.id === selIds[0] && s.type === 'path' && !s.locked)
       : null
 
@@ -398,9 +402,11 @@ export default function CanvasView({
   useEffect(() => {
     const hints = {
       select: 'V 선택 — 드래그로 이동, 핸들로 크기/회전, 더블클릭=노드 편집, Shift=다중선택',
-      node: 'A 노드 — 앵커/핸들 드래그, 더블클릭: 세그먼트=앵커 추가·앵커=코너/곡선 토글, Del=앵커 삭제',
+      node: 'A 노드 — 앵커/핸들 드래그, 빈 곳 드래그=범위 선택(Shift=추가/해제 토글), 더블클릭: 세그먼트=앵커 추가·앵커=코너/곡선 토글, Del=삭제',
+      'node-add': '⊕ 앵커 추가 — 패스 윤곽선을 클릭하면 그 지점에 앵커가 추가됩니다',
+      'node-del': '⊖ 앵커 삭제 — 앵커를 클릭하면 삭제됩니다',
       pen: 'P 펜 — 클릭=직선, 드래그=곡선, 첫 점 클릭=닫기, Enter=완료, Esc=취소',
-      pencil: 'N 연필 — 드래그로 자유곡선, 시작점 근처에서 놓으면 닫힌 패스',
+      pencil: 'N 연필 — 드래그로 자유곡선, 시작점 근처(초록 원 표시)에서 놓으면 닫힌 패스',
       rect: 'R 사각형 — 드래그로 그리기 (Shift=정사각형)',
       ellipse: 'E 원 — 드래그로 그리기 (Shift=정원)',
       line: 'L 선 — 드래그로 그리기 (Shift=45° 스냅)',
@@ -478,6 +484,50 @@ export default function CanvasView({
       return
     }
 
+    if (tool === 'node-add' || tool === 'node-del') {
+      if (nodeShape) {
+        if (tool === 'node-del' && anchorAttr) {
+          const subpaths = deleteAnchors(nodeShape.subpaths, new Set([anchorAttr]))
+          setNodeSel([])
+          if (!subpaths.length) {
+            onChange(
+              { ...docRef.current, shapes: docRef.current.shapes.filter((x) => x.id !== nodeShape.id) },
+              { commit: true, opKey: 'delete-anchor' }
+            )
+            setSelIds([])
+          } else {
+            replaceShapes(docRef.current, [{ ...nodeShape, subpaths }], {
+              commit: true, opKey: 'delete-anchor',
+            })
+          }
+          return
+        }
+        if (tool === 'node-add' && !anchorAttr && !hctlAttr) {
+          const hit = nearestOnSubpaths(nodeShape.subpaths, pt)
+          if (hit && hit.d < 12 / viewRef.current.scale) {
+            const res = insertAnchorAt(nodeShape.subpaths, hit.si, hit.ai, hit.t)
+            replaceShapes(docRef.current, [{ ...nodeShape, subpaths: res.subpaths }], {
+              commit: true, opKey: 'insert-anchor',
+            })
+            setNodeSel([{ si: hit.si, ai: res.index }])
+            return
+          }
+        }
+      }
+      // 대상 패스 선택
+      if (hitId) {
+        const shape = docRef.current.shapes.find((s) => s.id === hitId)
+        if (shape && !shape.locked && !selIds.includes(hitId)) {
+          setSelIds([hitId])
+          setNodeSel([])
+          if (shape.type !== 'path') {
+            onStatus?.('앵커 편집은 패스만 가능합니다 — 우측 패널의 "패스로 변환"을 사용하세요')
+          }
+        }
+      }
+      return
+    }
+
     if (tool === 'node') {
       if (anchorAttr && nodeShape) {
         const [si, ai] = anchorAttr.split(':').map(Number)
@@ -505,7 +555,7 @@ export default function CanvasView({
         return
       }
       if (target.getAttribute?.('data-nodepath') != null) return
-      if (hitId) {
+      if (hitId && hitId !== nodeShape?.id) {
         const shape = doc.shapes.find((s) => s.id === hitId)
         if (shape && !shape.locked) {
           setSelIds([hitId])
@@ -516,7 +566,12 @@ export default function CanvasView({
         }
         return
       }
-      setNodeSel([])
+      // 빈 곳(또는 편집 중인 패스 위) 드래그 = 앵커 범위 선택
+      dragRef.current = {
+        mode: 'node-marquee', start: pt, shift: e.shiftKey,
+        base: e.shiftKey ? nodeSel : [],
+      }
+      setMarquee({ x: pt.x, y: pt.y, w: 0, h: 0 })
       return
     }
 
@@ -638,7 +693,8 @@ export default function CanvasView({
         drag.moved = true
         break
       }
-      case 'marquee': {
+      case 'marquee':
+      case 'node-marquee': {
         const x = Math.min(drag.start.x, pt.x)
         const y = Math.min(drag.start.y, pt.y)
         setMarquee({ x, y, w: Math.abs(pt.x - drag.start.x), h: Math.abs(pt.y - drag.start.y) })
@@ -775,17 +831,51 @@ export default function CanvasView({
       return
     }
 
+    if (drag.mode === 'node-marquee') {
+      const m = marquee
+      setMarquee(null)
+      if (!m || (m.w < 3 && m.h < 3)) {
+        if (!drag.shift) setNodeSel([])
+        return
+      }
+      if (!nodeShape) return
+      const picked = []
+      nodeShape.subpaths.forEach((sp, si) => {
+        sp.anchors.forEach((a, ai) => {
+          if (a.x >= m.x && a.x <= m.x + m.w && a.y >= m.y && a.y <= m.y + m.h) {
+            picked.push({ si, ai })
+          }
+        })
+      })
+      if (!drag.shift) {
+        setNodeSel(picked)
+        return
+      }
+      // Shift=토글: 범위 안의 미선택 앵커는 추가, 이미 선택된 앵커는 해제
+      const pickedKeys = new Set(picked.map((n) => n.si + ':' + n.ai))
+      const baseKeys = new Set(drag.base.map((n) => n.si + ':' + n.ai))
+      setNodeSel([
+        ...drag.base.filter((n) => !pickedKeys.has(n.si + ':' + n.ai)),
+        ...picked.filter((n) => !baseKeys.has(n.si + ':' + n.ai)),
+      ])
+      return
+    }
+
     if (drag.mode === 'pencil') {
       setPencilPts(null)
       const pts = drag.points
       if (pts.length >= 3) {
         const k = viewRef.current.scale
-        const closed = dist(pts[0], pts[pts.length - 1]) < 12 / k
-        const simplified = simplifyPoints(closed ? pts.slice(0, -1) : pts, 1.2 / k)
-        if (simplified.length >= 2) {
-          const shape = createShape('path', {
-            subpaths: [pointsToSmoothSubpath(simplified, closed)],
-          })
+        const closeR = 12 / k
+        const closed = dist(pts[0], pts[pts.length - 1]) < closeR
+        // 꼬리·갈고리를 다듬어 이음새를 깔끔하게 닫는다
+        const body = closed ? trimStrokeSeam(pts, closeR) : pts
+        const pre = simplifyPoints(body, 1.2 / k) // 손떨림 지터 제거
+        if (pre.length >= 2) {
+          // 큐빅 곡선 적합으로 앵커 수를 최소화 (코너는 자동 유지)
+          const poly = { anchors: pre.map((p) => mkAnchor(p.x, p.y)), closed }
+          const [sub] = simplifySubpaths([poly], null, 2 / k)
+          const shape = createShape('path', { subpaths: [sub] })
           onChange(
             { ...docRef.current, shapes: [...docRef.current.shapes, shape] },
             { commit: true, opKey: 'pencil' }
@@ -882,10 +972,18 @@ export default function CanvasView({
           ))}
           {createDraft && <ShapeNode s={{ ...createDraft, id: '__draft' }} />}
           {pencilPts && pencilPts.length > 1 && (
-            <polyline
-              points={pencilPts.map((p) => `${p.x},${p.y}`).join(' ')}
-              fill="none" stroke="#4f8cff" strokeWidth={1.5 / view.scale}
-              pointerEvents="none" />
+            <>
+              <polyline
+                points={pencilPts.map((p) => `${p.x},${p.y}`).join(' ')}
+                fill="none" stroke="#4f8cff" strokeWidth={1.5 / view.scale}
+                pointerEvents="none" />
+              {pencilPts.length > 8 &&
+                dist(pencilPts[pencilPts.length - 1], pencilPts[0]) < 12 / view.scale && (
+                <circle cx={pencilPts[0].x} cy={pencilPts[0].y} r={7 / view.scale}
+                  fill="none" stroke="#22c55e" strokeWidth={1.5 / view.scale}
+                  pointerEvents="none" />
+              )}
+            </>
           )}
           {tool === 'select' && selBounds && selectedShapes.length > 0 && (
             <SelectionOverlay bounds={selBounds} k={view.scale} />

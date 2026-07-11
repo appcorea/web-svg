@@ -8,15 +8,18 @@ import {
   createShape, cloneShape, translateShape, scaleShapeFrom, renderedBounds,
   shapeToPathShape, expandGroupIds, newId,
 } from './model'
-import { deleteAnchors } from './pathUtils'
+import { deleteAnchors, simplifySubpaths, countAnchors } from './pathUtils'
 import { svgToRaster, downloadBlob, isSvgFile } from '../lib/convert'
 
 const MAIN_TOOLS = [
   { id: 'select', key: 'V', label: '선택', icon: '◮' },
   { id: 'node', key: 'A', label: '노드(앵커) 편집', icon: '△' },
+  { id: 'node-add', key: '+', label: '앵커 추가 — 패스 위 클릭', icon: '⊕' },
+  { id: 'node-del', key: '-', label: '앵커 삭제 — 앵커 클릭', icon: '⊖' },
   { id: 'pen', key: 'P', label: '펜', icon: '✒' },
   { id: 'pencil', key: 'N', label: '연필(자유곡선)', icon: '✏' },
 ]
+const NODE_TOOLS = ['node', 'node-add', 'node-del']
 const SHAPE_TOOLS = [
   { id: 'rect', key: 'R', label: '사각형', icon: '▭' },
   { id: 'ellipse', key: 'E', label: '원', icon: '◯' },
@@ -25,6 +28,7 @@ const SHAPE_TOOLS = [
 const TEXT_TOOL = { id: 'text', key: 'T', label: '텍스트', icon: 'T' }
 const ALL_TOOLS = [...MAIN_TOOLS, ...SHAPE_TOOLS, TEXT_TOOL]
 const TOOL_KEYS = Object.fromEntries(ALL_TOOLS.map((t) => [t.key.toLowerCase(), t.id]))
+TOOL_KEYS['='] = 'node-add' // '+'는 Shift+= 이므로 =도 허용
 const SHAPE_IDS = SHAPE_TOOLS.map((t) => t.id)
 
 const INITIAL_DOC = { width: 1000, height: 700, shapes: [] }
@@ -131,7 +135,7 @@ export default function EditorTab() {
 
   // ---- 액션 ----
   function removeSelected() {
-    if (tool === 'node' && nodeSel.length && selIds.length === 1) {
+    if (NODE_TOOLS.includes(tool) && nodeSel.length && selIds.length === 1) {
       const s = docRef.current.shapes.find((x) => x.id === selIds[0])
       if (s?.type === 'path') {
         const sels = new Set(nodeSel.map((n) => n.si + ':' + n.ai))
@@ -227,6 +231,27 @@ export default function EditorTab() {
       return shapeToPathShape(s) || s
     }, 'to-path')
     setStatus('패스로 변환 완료 — 노드(A) 툴로 편집하세요')
+  }
+
+  function simplifySelected(tolerance) {
+    const d = docRef.current
+    // 노드 툴에서 앵커 3개 이상 선택 시 그 구간만, 아니면 선택된 패스 전체
+    const nodeScope = NODE_TOOLS.includes(tool) && selIds.length === 1 && nodeSel.length >= 3
+    const selKeys = nodeScope ? new Set(nodeSel.map((n) => n.si + ':' + n.ai)) : null
+    let before = 0
+    let after = 0
+    const shapes = d.shapes.map((s) => {
+      if (!selIds.includes(s.id) || s.type !== 'path') return s
+      before += countAnchors(s.subpaths)
+      const subpaths = simplifySubpaths(s.subpaths, selKeys, tolerance)
+      after += countAnchors(subpaths)
+      return { ...s, subpaths }
+    })
+    if (!before) return
+    onChange({ ...d, shapes })
+    setNodeSel([])
+    if (after < before) setStatus(`단순화: 앵커 ${before}개 → ${after}개 (허용 오차 ${tolerance}px)`)
+    else setStatus(`단순화: 줄일 앵커가 없습니다 (${before}개) — 허용 오차를 키워보세요`)
   }
 
   function runBoolean(op) {
@@ -619,6 +644,7 @@ export default function EditorTab() {
             updateStyle={updateStyle}
             setShapeProps={setShapeProps}
             setBoundsProp={setBoundsProp}
+            nodeSelCount={NODE_TOOLS.includes(tool) ? nodeSel.length : 0}
             actions={{
               boolean: runBoolean,
               group: groupSelected,
@@ -626,6 +652,7 @@ export default function EditorTab() {
               toPath: convertToPath,
               duplicate: duplicateSelected,
               remove: removeSelected,
+              simplify: simplifySelected,
               selectAll,
             }}
           />

@@ -83,10 +83,11 @@ function FillEditor({ fill, onChange }) {
 }
 
 export default function PropertiesPanel({
-  shapes, updateStyle, setShapeProps, setBoundsProp, actions,
+  shapes, updateStyle, setShapeProps, setBoundsProp, actions, nodeSelCount = 0,
 }) {
   const [colorOpen, setColorOpen] = useState(true)
   const [propOpen, setPropOpen] = useState(true)
+  const [simplifyTol, setSimplifyTol] = useState(1)
   const [swatches, setSwatches] = useState(() => {
     try {
       return JSON.parse(localStorage.getItem('svgstudio-swatches')) || []
@@ -263,6 +264,28 @@ export default function PropertiesPanel({
                 <option key={f} value={f}>{f}</option>
               ))}
             </select>
+          </div>
+        </div>
+      )}
+
+      {shapes.some((sh) => sh.type === 'path') && (
+        <div className="prop-group">
+          <div className="prop-label">단순화</div>
+          <div className="prop-row">
+            <label title="원본에서 벗어나도 되는 최대 거리 — 클수록 앵커가 많이 줄어듭니다">허용 오차</label>
+            <input
+              type="range" min={0.2} max={5} step={0.1} value={simplifyTol}
+              onChange={(e) => setSimplifyTol(+e.target.value)}
+            />
+            <span className="unit">{simplifyTol.toFixed(1)}px</span>
+          </div>
+          <div className="prop-actions">
+            <button
+              title="코너는 유지하고 곡선을 다시 적합해 앵커 수를 줄입니다"
+              onClick={() => actions.simplify(simplifyTol)}
+            >
+              {nodeSelCount >= 3 ? `선택 앵커 단순화 (${nodeSelCount}개)` : '패스 단순화'}
+            </button>
           </div>
         </div>
       )}
