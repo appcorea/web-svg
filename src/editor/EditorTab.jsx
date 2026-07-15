@@ -10,6 +10,7 @@ import {
 } from './model'
 import { deleteAnchors, simplifySubpaths, countAnchors } from './pathUtils'
 import { svgToRaster, downloadBlob, isSvgFile } from '../lib/convert'
+import { useT, tr } from '../i18n'
 
 const MAIN_TOOLS = [
   { id: 'select', key: 'V', label: '선택', icon: '◮' },
@@ -32,8 +33,14 @@ TOOL_KEYS['='] = 'node-add' // '+'는 Shift+= 이므로 =도 허용
 const SHAPE_IDS = SHAPE_TOOLS.map((t) => t.id)
 
 const INITIAL_DOC = { width: 1000, height: 700, shapes: [] }
+const DEFAULT_DOC_NAME = '무제'
 
-export default function EditorTab() {
+// 파일 저장 대화상자 지원 여부 (Chrome/Edge 계열, https·localhost 에서만)
+const CAN_PICK_FILE = typeof window !== 'undefined' && 'showSaveFilePicker' in window
+const stripExt = (n) => n.replace(/\.[^.]+$/, '')
+
+export default function EditorTab({ active = true }) {
+  const { t } = useT()
   const [doc, setDoc] = useState(INITIAL_DOC)
   const [selIds, setSelIds] = useState([])
   const [tool, setTool] = useState('select')
@@ -46,6 +53,9 @@ export default function EditorTab() {
   const [sideOpen, setSideOpen] = useState(true)
   const [fileMenuOpen, setFileMenuOpen] = useState(false)
   const [fitMargin, setFitMargin] = useState(1)
+  const [docName, setDocName] = useState(() => tr(DEFAULT_DOC_NAME))
+  const svgHandleRef = useRef(null)
+  const pngHandleRef = useRef(null)
   const penApiRef = useRef(null)
 
   useEffect(() => {
@@ -104,6 +114,7 @@ export default function EditorTab() {
   }
 
   const selectedShapes = doc.shapes.filter((s) => selIds.includes(s.id))
+  const shapeTool = SHAPE_TOOLS.find((x) => x.id === lastShape)
 
   // ---- 공용 편집 헬퍼 ----
   function updateShapes(ids, patchFn, opKey) {
@@ -214,7 +225,7 @@ export default function EditorTab() {
     const before = rest.slice(0, Math.min(firstIdx, rest.length))
     const after = rest.slice(Math.min(firstIdx, rest.length))
     onChange({ ...docRef.current, shapes: [...before, ...members, ...after] }, { opKey: 'group' })
-    setStatus(`그룹 생성 (${members.length}개)`)
+    setStatus(t('그룹 생성 ({n}개)', { n: members.length }))
   }
 
   function ungroupSelected() {
@@ -223,7 +234,7 @@ export default function EditorTab() {
       delete c.groupId
       return c
     }, 'ungroup')
-    setStatus('그룹 해제')
+    setStatus(t('그룹 해제'))
   }
 
   function convertToPath() {
@@ -231,7 +242,7 @@ export default function EditorTab() {
       if (!['rect', 'ellipse', 'line'].includes(s.type)) return s
       return shapeToPathShape(s) || s
     }, 'to-path')
-    setStatus('패스로 변환 완료 — 노드(A) 툴로 편집하세요')
+    setStatus(t('패스로 변환 완료 — 노드(A) 툴로 편집하세요'))
   }
 
   function simplifySelected(tolerance) {
@@ -251,8 +262,11 @@ export default function EditorTab() {
     if (!before) return
     onChange({ ...d, shapes })
     setNodeSel([])
-    if (after < before) setStatus(`단순화: 앵커 ${before}개 → ${after}개 (허용 오차 ${tolerance}px)`)
-    else setStatus(`단순화: 줄일 앵커가 없습니다 (${before}개) — 허용 오차를 키워보세요`)
+    if (after < before) {
+      setStatus(t('단순화: 앵커 {before}개 → {after}개 (허용 오차 {tol}px)', { before, after, tol: tolerance }))
+    } else {
+      setStatus(t('단순화: 줄일 앵커가 없습니다 ({n}개) — 허용 오차를 키워보세요', { n: before }))
+    }
   }
 
   function runBoolean(op) {
@@ -263,7 +277,7 @@ export default function EditorTab() {
     if (targets.length < 2) return
     const result = applyBoolean(targets, op)
     if (!result) {
-      setStatus('패스파인더 연산 실패')
+      setStatus(t('패스파인더 연산 실패'))
       return
     }
     const targetIds = new Set(targets.map((s) => s.id))
@@ -290,7 +304,7 @@ export default function EditorTab() {
     shapes.splice(at, 0, shape)
     onChange({ ...d, shapes }, { opKey: 'add-layer' })
     setSelIds([shape.id])
-    setStatus('새 레이어 추가 — 도형을 그리거나 속성에서 수정하세요')
+    setStatus(t('새 레이어 추가 — 도형을 그리거나 속성에서 수정하세요'))
   }
 
   function duplicateLayers() {
@@ -300,7 +314,7 @@ export default function EditorTab() {
     const gidMap = new Map()
     const clones = sel.map((s) => {
       const c = cloneShape(s)
-      c.name = s.name + ' 복사'
+      c.name = t('{name} 복사', { name: s.name })
       if (c.groupId) {
         if (!gidMap.has(c.groupId)) gidMap.set(c.groupId, 'g' + newId())
         c.groupId = gidMap.get(c.groupId)
@@ -331,7 +345,7 @@ export default function EditorTab() {
   function newDocument() {
     if (
       docRef.current.shapes.length &&
-      !window.confirm('새 문서를 만들까요? 현재 작업 내용이 지워집니다. (Ctrl+Z로 되돌릴 수 있어요)')
+      !window.confirm(t('새 문서를 만들까요? 현재 작업 내용이 지워집니다. (Ctrl+Z로 되돌릴 수 있어요)'))
     )
       return
     onChange(
@@ -341,7 +355,10 @@ export default function EditorTab() {
     setSelIds([])
     setNodeSel([])
     setTool('select')
-    setStatus('새 문서를 시작했습니다')
+    setDocName(tr(DEFAULT_DOC_NAME))
+    svgHandleRef.current = null
+    pngHandleRef.current = null
+    setStatus(t('새 문서를 시작했습니다'))
   }
 
   async function handleOpenFile(file) {
@@ -354,6 +371,10 @@ export default function EditorTab() {
           onChange(next, { opKey: 'import' })
           fittedRef.current = false
           fitView(next)
+          // 빈 문서에 불러온 경우 그 파일이 곧 현재 문서가 된다
+          setDocName(stripExt(file.name))
+          svgHandleRef.current = null
+          pngHandleRef.current = null
         } else {
           onChange(
             { ...docRef.current, shapes: [...docRef.current.shapes, ...imported.shapes] },
@@ -361,7 +382,7 @@ export default function EditorTab() {
           )
         }
         setSelIds(imported.shapes.map((s) => s.id))
-        setStatus(`SVG 불러오기: 도형 ${imported.shapes.length}개`)
+        setStatus(t('SVG 불러오기: 도형 {n}개', { n: imported.shapes.length }))
       } else {
         const dataUrl = await new Promise((res, rej) => {
           const r = new FileReader()
@@ -387,21 +408,62 @@ export default function EditorTab() {
         setSelIds([shape.id])
       }
     } catch (e) {
-      setStatus('불러오기 실패: ' + e.message)
+      setStatus(t('불러오기 실패: {msg}', { msg: e.message }))
     }
   }
 
-  function saveSvg() {
-    const svg = exportSvg(doc)
-    downloadBlob(new Blob([svg], { type: 'image/svg+xml' }), 'drawing.svg')
+  // 브라우저가 파일 저장 대화상자를 지원하면 폴더·이름을 직접 고르게 하고,
+  // 아니면 이름을 물어본 뒤 다운로드로 저장한다.
+  async function saveFile(blob, ext, { saveAs, handleRef, description, mime, rename }) {
+    if (CAN_PICK_FILE) {
+      try {
+        let handle = saveAs ? null : handleRef.current
+        if (!handle) {
+          handle = await window.showSaveFilePicker({
+            suggestedName: `${docName}.${ext}`,
+            types: [{ description, accept: { [mime]: ['.' + ext] } }],
+          })
+        }
+        const w = await handle.createWritable()
+        await w.write(blob)
+        await w.close()
+        handleRef.current = handle
+        if (rename) setDocName(stripExt(handle.name))
+        setStatus(t('저장 완료: {name}', { name: handle.name }))
+        return
+      } catch (e) {
+        if (e.name === 'AbortError') return // 사용자가 취소
+        setStatus(t('저장 대화상자를 열 수 없어 다운로드로 저장합니다: {msg}', { msg: e.message }))
+      }
+    }
+    let name = docName
+    if (saveAs) {
+      const input = window.prompt(t('파일 이름'), docName)
+      if (input === null) return
+      name = stripExt(input.trim()) || docName
+      if (rename) setDocName(name)
+    }
+    downloadBlob(blob, `${name}.${ext}`)
+    setStatus(t('저장 완료: {name}', { name: `${name}.${ext}` }))
   }
 
-  async function savePng() {
+  function saveSvg(saveAs = false) {
+    const blob = new Blob([exportSvg(docRef.current)], { type: 'image/svg+xml' })
+    return saveFile(blob, 'svg', {
+      saveAs, handleRef: svgHandleRef, rename: true,
+      description: t('SVG 코드'), mime: 'image/svg+xml',
+    })
+  }
+
+  async function savePng(saveAs = false) {
     try {
-      const blob = await svgToRaster(exportSvg(doc), { format: 'png', scale: 2 })
-      downloadBlob(blob, 'drawing.png')
+      const blob = await svgToRaster(exportSvg(docRef.current), { format: 'png', scale: 2 })
+      await saveFile(blob, 'png', {
+        saveAs, handleRef: pngHandleRef, rename: false,
+        description: 'PNG', mime: 'image/png',
+      })
     } catch (e) {
-      setStatus('PNG 내보내기 실패: ' + e.message)
+      setStatus(t('PNG 내보내기 실패: {msg}', { msg: e.message }))
     }
   }
 
@@ -456,7 +518,7 @@ export default function EditorTab() {
   function fitCanvasToContent() {
     const b = contentBounds()
     if (!b) {
-      setStatus('맞출 내용이 없습니다')
+      setStatus(t('맞출 내용이 없습니다'))
       return
     }
     const m = fitMargin
@@ -468,14 +530,14 @@ export default function EditorTab() {
     }
     onChange(next)
     fitView(next)
-    setStatus(`캔버스를 내용에 맞춤: ${next.width}×${next.height} (여백 ${m}px)`)
+    setStatus(t('캔버스를 내용에 맞춤: {w}×{h} (여백 {m}px)', { w: next.width, h: next.height, m }))
   }
 
   // 내용을 비율 유지하며 캔버스 안(여백 제외)에 꽉 차게 확대/축소 + 가운데 정렬
   function fitContentToCanvas() {
     const b = contentBounds()
     if (!b || b.w < 0.01 || b.h < 0.01) {
-      setStatus('맞출 내용이 없습니다')
+      setStatus(t('맞출 내용이 없습니다'))
       return
     }
     const d = docRef.current
@@ -487,7 +549,7 @@ export default function EditorTab() {
       translateShape(scaleShapeFrom(s, k, k, 0, 0), dx, dy)
     )
     onChange({ ...d, shapes })
-    setStatus(`내용을 캔버스에 맞춤: ×${k.toFixed(2)} (여백 ${m}px)`)
+    setStatus(t('내용을 캔버스에 맞춤: ×{k} (여백 {m}px)', { k: k.toFixed(2), m }))
   }
 
   function zoomBy(factor) {
@@ -503,7 +565,16 @@ export default function EditorTab() {
   // ---- 키보드 ----
   useEffect(() => {
     function onKey(e) {
-      if (/^(input|textarea|select)$/i.test(e.target.tagName) || e.target.isContentEditable) return
+      if (!active) return // 다른 탭을 보는 중이면 편집기 단축키를 무시
+      const typing =
+        /^(input|textarea|select)$/i.test(e.target.tagName) || e.target.isContentEditable
+      // 저장은 입력칸(문서 이름 등)에 있어도 동작해야 브라우저 "페이지 저장"이 뜨지 않는다
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault()
+        saveSvg(e.shiftKey)
+        return
+      }
+      if (typing) return
       const k = e.key.toLowerCase()
       if (e.ctrlKey || e.metaKey) {
         if (k === 'z') {
@@ -562,16 +633,18 @@ export default function EditorTab() {
       <div className="editor-topbar">
         <div className="toolbar-group">
           <div className="menu-wrap">
-            <button onClick={() => setFileMenuOpen((v) => !v)}>파일 ▾</button>
+            <button onClick={() => setFileMenuOpen((v) => !v)}>{t('파일 ▾')}</button>
             {fileMenuOpen && (
               <>
                 <div className="menu-backdrop" onClick={() => setFileMenuOpen(false)} />
                 <div className="menu">
                   {[
-                    ['새 문서', newDocument],
-                    ['불러오기 (SVG/이미지)', () => fileInputRef.current?.click()],
-                    ['SVG 저장', saveSvg],
-                    ['PNG 저장', savePng],
+                    [t('새 문서'), newDocument],
+                    [t('불러오기 (SVG/이미지)'), () => fileInputRef.current?.click()],
+                    [t('SVG 저장 (Ctrl+S)'), () => saveSvg(false)],
+                    [t('다른 이름으로 저장 (Ctrl+Shift+S)'), () => saveSvg(true)],
+                    [t('PNG 내보내기'), () => savePng(false)],
+                    [t('다른 이름으로 PNG 내보내기'), () => savePng(true)],
                   ].map(([label, fn]) => (
                     <button
                       key={label}
@@ -596,14 +669,26 @@ export default function EditorTab() {
               e.target.value = ''
             }}
           />
-          <button onClick={openCode}>코드</button>
+          <input
+            className="doc-name"
+            value={docName}
+            title={t('문서 이름 — 저장할 파일 이름입니다')}
+            onChange={(e) => {
+              setDocName(e.target.value)
+              // 이름을 바꾸면 기존 파일과 연결을 끊는다 (다음 저장 때 위치를 다시 묻는다)
+              svgHandleRef.current = null
+              pngHandleRef.current = null
+            }}
+            onBlur={(e) => !e.target.value.trim() && setDocName(tr(DEFAULT_DOC_NAME))}
+          />
+          <button onClick={openCode}>{t('코드')}</button>
         </div>
         <div className="toolbar-group">
-          <button onClick={doUndo} title="실행 취소 (Ctrl+Z)">↩</button>
-          <button onClick={doRedo} title="다시 실행 (Ctrl+Y)">↪</button>
+          <button onClick={doUndo} title={t('실행 취소 (Ctrl+Z)')}>↩</button>
+          <button onClick={doRedo} title={t('다시 실행 (Ctrl+Y)')}>↪</button>
         </div>
         <div className="toolbar-group">
-          <label>캔버스</label>
+          <label>{t('캔버스')}</label>
           <input
             type="number" min={1} value={doc.width}
             onChange={(e) => onChange({ ...doc, width: Math.max(1, +e.target.value) }, { opKey: 'canvas-size' })}
@@ -618,62 +703,65 @@ export default function EditorTab() {
           <button onClick={() => zoomBy(1 / 1.25)}>−</button>
           <span className="zoom-label">{Math.round(view.scale * 100)}%</span>
           <button onClick={() => zoomBy(1.25)}>+</button>
-          <button onClick={() => fitView()}>맞춤</button>
+          <button onClick={() => fitView()}>{t('맞춤')}</button>
         </div>
         <div className="toolbar-group">
-          <button onClick={fitCanvasToContent} title="캔버스 크기를 내용 경계 + 여백에 맞게 잘라냅니다">
-            캔버스→내용
+          <button onClick={fitCanvasToContent} title={t('캔버스 크기를 내용 경계 + 여백에 맞게 잘라냅니다')}>
+            {t('캔버스→내용')}
           </button>
-          <button onClick={fitContentToCanvas} title="내용을 비율 유지하며 캔버스 안에 여백을 두고 꽉 차게 키우거나 줄입니다">
-            내용→캔버스
+          <button onClick={fitContentToCanvas} title={t('내용을 비율 유지하며 캔버스 안에 여백을 두고 꽉 차게 키우거나 줄입니다')}>
+            {t('내용→캔버스')}
           </button>
-          <label>여백</label>
+          <label>{t('여백')}</label>
           <input
             type="number" min={0} value={fitMargin}
             onChange={(e) => setFitMargin(Math.max(0, +e.target.value))}
-            title="맞춤 시 남길 여백 (px)"
+            title={t('맞춤 시 남길 여백 (px)')}
           />
         </div>
       </div>
 
       <div className="editor-body">
         <div className="editor-tools">
-          {MAIN_TOOLS.map((t) => (
+          {MAIN_TOOLS.map((tl) => (
             <button
-              key={t.id}
-              className={'tool-btn' + (tool === t.id ? ' active' : '')}
-              title={`${t.label} (${t.key})`}
-              onClick={() => setTool(t.id)}
+              key={tl.id}
+              className={'tool-btn' + (tool === tl.id ? ' active' : '')}
+              title={t('{label} ({key})', { label: t(tl.label), key: tl.key })}
+              onClick={() => setTool(tl.id)}
             >
-              {t.icon}
+              {tl.icon}
             </button>
           ))}
           <div className="tool-flyout-wrap">
             <button
               className={'tool-btn' + (SHAPE_IDS.includes(tool) ? ' active' : '')}
-              title={`도형: ${SHAPE_TOOLS.find((t) => t.id === lastShape)?.label} (${SHAPE_TOOLS.find((t) => t.id === lastShape)?.key}) — 다른 도형은 마우스 올려 선택`}
+              title={t('도형: {label} ({key}) — 다른 도형은 마우스 올려 선택', {
+                label: t(shapeTool?.label || ''),
+                key: shapeTool?.key || '',
+              })}
               onClick={() => setTool(lastShape)}
             >
-              {SHAPE_TOOLS.find((t) => t.id === lastShape)?.icon}
+              {shapeTool?.icon}
               <span className="flyout-corner" />
             </button>
             <div className="tool-flyout">
-              {SHAPE_TOOLS.map((t) => (
+              {SHAPE_TOOLS.map((tl) => (
                 <button
-                  key={t.id}
-                  className={'tool-btn' + (tool === t.id ? ' active' : '')}
-                  title={`${t.label} (${t.key})`}
-                  onClick={() => setTool(t.id)}
+                  key={tl.id}
+                  className={'tool-btn' + (tool === tl.id ? ' active' : '')}
+                  title={t('{label} ({key})', { label: t(tl.label), key: tl.key })}
+                  onClick={() => setTool(tl.id)}
                 >
-                  {t.icon}
-                  <span className="flyout-label">{t.label}</span>
+                  {tl.icon}
+                  <span className="flyout-label">{t(tl.label)}</span>
                 </button>
               ))}
             </div>
           </div>
           <button
             className={'tool-btn' + (tool === TEXT_TOOL.id ? ' active' : '')}
-            title={`${TEXT_TOOL.label} (${TEXT_TOOL.key})`}
+            title={t('{label} ({key})', { label: t(TEXT_TOOL.label), key: TEXT_TOOL.key })}
             onClick={() => setTool(TEXT_TOOL.id)}
           >
             {TEXT_TOOL.icon}
@@ -681,6 +769,7 @@ export default function EditorTab() {
         </div>
 
         <CanvasView
+          active={active}
           doc={doc} onChange={onChange}
           selIds={selIds} setSelIds={setSelIds}
           tool={tool} setTool={setTool}
@@ -692,7 +781,7 @@ export default function EditorTab() {
 
         <button
           className="side-toggle"
-          title={sideOpen ? '패널 접기' : '패널 펼치기'}
+          title={sideOpen ? t('패널 접기') : t('패널 펼치기')}
           onClick={() => setSideOpen((v) => !v)}
         >
           {sideOpen ? '▶' : '◀'}
@@ -737,18 +826,18 @@ export default function EditorTab() {
       {codeOpen && (
         <div className="modal-backdrop" onClick={() => setCodeOpen(false)}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <div className="panel-title">SVG 코드</div>
+            <div className="panel-title">{t('SVG 코드')}</div>
             <textarea
               value={codeText}
               onChange={(e) => setCodeText(e.target.value)}
               spellCheck={false}
             />
             <div className="prop-actions">
-              <button onClick={() => navigator.clipboard.writeText(codeText).then(() => setStatus('코드 복사됨'))}>
-                복사
+              <button onClick={() => navigator.clipboard.writeText(codeText).then(() => setStatus(t('코드 복사됨')))}>
+                {t('복사')}
               </button>
-              <button onClick={applyCode}>적용 (문서 교체)</button>
-              <button onClick={() => setCodeOpen(false)}>닫기</button>
+              <button onClick={applyCode}>{t('적용 (문서 교체)')}</button>
+              <button onClick={() => setCodeOpen(false)}>{t('닫기')}</button>
             </div>
           </div>
         </div>

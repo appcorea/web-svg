@@ -2,17 +2,19 @@ import { useState } from 'react'
 import { isGradient, makeGradient, gradientMainColor } from './gradients'
 import { renderedBounds } from './model'
 import { BOOLEAN_OPS } from './booleanOps'
+import { useT } from '../i18n'
 
 const FONTS = ['sans-serif', 'serif', 'monospace', 'Malgun Gothic', 'Nanum Gothic', 'Arial', 'Georgia']
 
 function FillEditor({ fill, onChange }) {
+  const { t } = useT()
   const type = fill === 'none' ? 'none' : isGradient(fill) ? fill.kind : 'solid'
 
-  function setType(t) {
-    if (t === type) return
-    if (t === 'none') onChange('none')
-    else if (t === 'solid') onChange(gradientMainColor(fill, '#4f8cff'))
-    else onChange(makeGradient(t, gradientMainColor(fill, '#4f8cff')))
+  function setType(next) {
+    if (next === type) return
+    if (next === 'none') onChange('none')
+    else if (next === 'solid') onChange(gradientMainColor(fill, '#4f8cff'))
+    else onChange(makeGradient(next, gradientMainColor(fill, '#4f8cff')))
   }
 
   function setStop(i, patch) {
@@ -35,12 +37,12 @@ function FillEditor({ fill, onChange }) {
   return (
     <div className="prop-group">
       <div className="prop-row">
-        <label>칠</label>
+        <label>{t('칠')}</label>
         <select value={type} onChange={(e) => setType(e.target.value)}>
-          <option value="none">없음</option>
-          <option value="solid">단색</option>
-          <option value="linear">선형 그라디언트</option>
-          <option value="radial">방사형 그라디언트</option>
+          <option value="none">{t('없음')}</option>
+          <option value="solid">{t('단색')}</option>
+          <option value="linear">{t('선형 그라디언트')}</option>
+          <option value="radial">{t('방사형 그라디언트')}</option>
         </select>
       </div>
       {type === 'solid' && (
@@ -64,11 +66,11 @@ function FillEditor({ fill, onChange }) {
           ))}
           <div className="prop-row">
             <label />
-            <button className="mini" onClick={addStop}>+ 스톱 추가</button>
+            <button className="mini" onClick={addStop}>{t('+ 스톱 추가')}</button>
           </div>
           {type === 'linear' && (
             <div className="prop-row">
-              <label>각도</label>
+              <label>{t('각도')}</label>
               <input
                 type="range" min={0} max={360} value={((fill.angle % 360) + 360) % 360}
                 onChange={(e) => onChange({ ...fill, angle: +e.target.value })}
@@ -85,6 +87,7 @@ function FillEditor({ fill, onChange }) {
 export default function PropertiesPanel({
   shapes, updateStyle, setShapeProps, setBoundsProp, actions, nodeSelCount = 0,
 }) {
+  const { t } = useT()
   const [colorOpen, setColorOpen] = useState(true)
   const [propOpen, setPropOpen] = useState(true)
   const [simplifyTol, setSimplifyTol] = useState(1)
@@ -113,13 +116,13 @@ export default function PropertiesPanel({
     return (
       <div className="props">
         <div className="panel-title clickable" onClick={() => setPropOpen((v) => !v)}>
-          {propOpen ? '▾' : '▸'} 속성
+          {propOpen ? '▾' : '▸'} {t('속성')}
         </div>
         {propOpen && (
           <>
-            <p className="muted">선택된 도형이 없습니다</p>
+            <p className="muted">{t('선택된 도형이 없습니다')}</p>
             <div className="prop-actions">
-              <button onClick={actions.selectAll}>전체 선택</button>
+              <button onClick={actions.selectAll}>{t('전체 선택')}</button>
             </div>
           </>
         )}
@@ -138,7 +141,7 @@ export default function PropertiesPanel({
   return (
     <div className="props">
       <div className="panel-title clickable" onClick={() => setColorOpen((v) => !v)}>
-        {colorOpen ? '▾' : '▸'} 컬러
+        {colorOpen ? '▾' : '▸'} {t('컬러')}
       </div>
       {!colorOpen ? null : (
         <>
@@ -154,7 +157,7 @@ export default function PropertiesPanel({
 
           <div className="prop-group">
             <div className="prop-row">
-              <label>선</label>
+              <label>{t('선|stroke')}</label>
               <input
                 type="checkbox" checked={strokeOn}
                 onChange={(e) =>
@@ -174,21 +177,21 @@ export default function PropertiesPanel({
               )}
             </div>
             <div className="prop-row">
-              <label>불투명</label>
+              <label>{t('불투명')}</label>
               <input type="range" min={0} max={1} step={0.01} value={s.opacity}
                 onChange={(e) => updateStyle({ opacity: +e.target.value }, 'opacity')} />
               <span className="unit">{Math.round(s.opacity * 100)}%</span>
             </div>
             {swatches.length > 0 && (
               <div className="prop-row">
-                <label title="클릭=칠, Shift+클릭=선">최근</label>
+                <label title={t('클릭=칠, Shift+클릭=선')}>{t('최근')}</label>
                 <div className="swatches">
                   {swatches.map((c) => (
                     <button
                       key={c}
                       className="swatch"
                       style={{ background: c }}
-                      title={`${c} — 클릭=칠, Shift+클릭=선`}
+                      title={t('{c} — 클릭=칠, Shift+클릭=선', { c })}
                       onClick={(e) => {
                         if (e.shiftKey) updateStyle({ stroke: c }, 'stroke')
                         else updateStyle({ fill: c }, 'fill')
@@ -203,7 +206,10 @@ export default function PropertiesPanel({
       )}
 
       <div className="panel-title clickable" onClick={() => setPropOpen((v) => !v)}>
-        {propOpen ? '▾' : '▸'} 속성 {shapes.length > 1 ? `(${shapes.length}개 선택)` : `— ${s.name}`}
+        {propOpen ? '▾' : '▸'}{' '}
+        {shapes.length > 1
+          ? t('속성 ({n}개 선택)', { n: shapes.length })
+          : t('속성 — {name}', { name: s.name })}
       </div>
       {!propOpen ? null : (
         <>
@@ -223,7 +229,7 @@ export default function PropertiesPanel({
           </div>
           {!['path', 'line'].includes(s.type) && (
             <div className="prop-row">
-              <label>회전</label>
+              <label>{t('회전')}</label>
               <input type="number" value={Math.round(s.rotation || 0)}
                 onChange={(e) => setShapeProps(s.id, { rotation: +e.target.value % 360 }, 'rotation')} />
               <span className="unit">°</span>
@@ -231,7 +237,7 @@ export default function PropertiesPanel({
           )}
           {s.type === 'rect' && (
             <div className="prop-row">
-              <label>모서리</label>
+              <label>{t('모서리')}</label>
               <input type="number" min={0} value={s.rx || 0}
                 onChange={(e) => setShapeProps(s.id, { rx: Math.max(0, +e.target.value) }, 'rx')} />
             </div>
@@ -242,22 +248,22 @@ export default function PropertiesPanel({
       {single && s.type === 'text' && (
         <div className="prop-group">
           <div className="prop-row">
-            <label>내용</label>
+            <label>{t('내용')}</label>
             <input type="text" value={s.text}
               onChange={(e) => setShapeProps(s.id, { text: e.target.value }, 'text')} />
           </div>
           <div className="prop-row">
-            <label>크기</label>
+            <label>{t('크기')}</label>
             <input type="number" min={1} value={Math.round(s.fontSize)}
               onChange={(e) => setShapeProps(s.id, { fontSize: Math.max(1, +e.target.value) }, 'font')} />
             <select value={s.fontWeight}
               onChange={(e) => setShapeProps(s.id, { fontWeight: e.target.value }, 'font')}>
-              <option value="normal">보통</option>
-              <option value="bold">굵게</option>
+              <option value="normal">{t('보통')}</option>
+              <option value="bold">{t('굵게')}</option>
             </select>
           </div>
           <div className="prop-row">
-            <label>글꼴</label>
+            <label>{t('글꼴')}</label>
             <select value={s.fontFamily}
               onChange={(e) => setShapeProps(s.id, { fontFamily: e.target.value }, 'font')}>
               {FONTS.map((f) => (
@@ -270,9 +276,11 @@ export default function PropertiesPanel({
 
       {shapes.some((sh) => sh.type === 'path') && (
         <div className="prop-group">
-          <div className="prop-label">단순화</div>
+          <div className="prop-label">{t('단순화')}</div>
           <div className="prop-row">
-            <label title="원본에서 벗어나도 되는 최대 거리 — 클수록 앵커가 많이 줄어듭니다">허용 오차</label>
+            <label title={t('원본에서 벗어나도 되는 최대 거리 — 클수록 앵커가 많이 줄어듭니다')}>
+              {t('허용 오차')}
+            </label>
             <input
               type="range" min={0.2} max={5} step={0.1} value={simplifyTol}
               onChange={(e) => setSimplifyTol(+e.target.value)}
@@ -281,10 +289,12 @@ export default function PropertiesPanel({
           </div>
           <div className="prop-actions">
             <button
-              title="코너는 유지하고 곡선을 다시 적합해 앵커 수를 줄입니다"
+              title={t('코너는 유지하고 곡선을 다시 적합해 앵커 수를 줄입니다')}
               onClick={() => actions.simplify(simplifyTol)}
             >
-              {nodeSelCount >= 3 ? `선택 앵커 단순화 (${nodeSelCount}개)` : '패스 단순화'}
+              {nodeSelCount >= 3
+                ? t('선택 앵커 단순화 ({n}개)', { n: nodeSelCount })
+                : t('패스 단순화')}
             </button>
           </div>
         </div>
@@ -292,21 +302,21 @@ export default function PropertiesPanel({
 
       {booleanable.length >= 2 && (
         <div className="prop-group">
-          <div className="prop-label">패스파인더</div>
+          <div className="prop-label">{t('패스파인더')}</div>
           <div className="prop-actions">
             {BOOLEAN_OPS.map(({ op, label }) => (
-              <button key={op} onClick={() => actions.boolean(op)}>{label}</button>
+              <button key={op} onClick={() => actions.boolean(op)}>{t(label)}</button>
             ))}
           </div>
         </div>
       )}
 
       <div className="prop-actions">
-        {convertible && <button onClick={actions.toPath}>패스로 변환</button>}
-        {shapes.length >= 2 && <button onClick={actions.group}>그룹 (Ctrl+G)</button>}
-        {grouped && <button onClick={actions.ungroup}>그룹 해제</button>}
-        <button onClick={actions.duplicate}>복제 (Ctrl+D)</button>
-        <button className="danger" onClick={actions.remove}>삭제 (Del)</button>
+        {convertible && <button onClick={actions.toPath}>{t('패스로 변환')}</button>}
+        {shapes.length >= 2 && <button onClick={actions.group}>{t('그룹 (Ctrl+G)')}</button>}
+        {grouped && <button onClick={actions.ungroup}>{t('그룹 해제')}</button>}
+        <button onClick={actions.duplicate}>{t('복제 (Ctrl+D)')}</button>
+        <button className="danger" onClick={actions.remove}>{t('삭제 (Del)')}</button>
       </div>
         </>
       )}

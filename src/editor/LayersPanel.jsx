@@ -1,9 +1,11 @@
 import { useState } from 'react'
 import { expandGroupIds } from './model'
+import { useT } from '../i18n'
 
 export default function LayersPanel({
   shapes, selIds, setSelIds, updateShape, reorder, onAdd, onDuplicate, onRemove,
 }) {
+  const { t } = useT()
   const [editingId, setEditingId] = useState(null)
   const [editName, setEditName] = useState('')
   const [open, setOpen] = useState(true)
@@ -30,7 +32,7 @@ export default function LayersPanel({
   return (
     <div className={'layers' + (open ? '' : ' collapsed')}>
       <div className="panel-title clickable" onClick={() => setOpen((v) => !v)}>
-        {open ? '▾' : '▸'} 레이어 ({shapes.length})
+        {open ? '▾' : '▸'} {t('레이어 ({n})', { n: shapes.length })}
       </div>
       {!open ? null : (
         <>
@@ -51,7 +53,7 @@ export default function LayersPanel({
           >
             <button
               className={'mini icon' + (s.visible ? '' : ' off')}
-              title={s.visible ? '숨기기' : '보이기'}
+              title={s.visible ? t('숨기기') : t('보이기')}
               onClick={(e) => {
                 e.stopPropagation()
                 updateShape(s.id, { visible: !s.visible }, 'visible')
@@ -61,7 +63,7 @@ export default function LayersPanel({
             </button>
             <button
               className={'mini icon' + (s.locked ? '' : ' off')}
-              title={s.locked ? '잠금 해제' : '잠금'}
+              title={s.locked ? t('잠금 해제') : t('잠금')}
               onClick={(e) => {
                 e.stopPropagation()
                 updateShape(s.id, { locked: !s.locked }, 'lock')
@@ -88,28 +90,28 @@ export default function LayersPanel({
               </span>
             )}
             <span className="layer-actions">
-              <button className="mini" title="위로" onClick={(e) => { e.stopPropagation(); reorder(s.id, +1) }}>▲</button>
-              <button className="mini" title="아래로" onClick={(e) => { e.stopPropagation(); reorder(s.id, -1) }}>▼</button>
+              <button className="mini" title={t('위로')} onClick={(e) => { e.stopPropagation(); reorder(s.id, +1) }}>▲</button>
+              <button className="mini" title={t('아래로')} onClick={(e) => { e.stopPropagation(); reorder(s.id, -1) }}>▼</button>
             </span>
           </div>
         ))}
-        {!rows.length && <p className="muted">도형이 없습니다</p>}
+        {!rows.length && <p className="muted">{t('도형이 없습니다')}</p>}
       </div>
       <div className="layer-footer">
-        <button className="mini" title="새 레이어 추가 (선택 위에 기본 사각형)" onClick={onAdd}>
-          ＋ 새
+        <button className="mini" title={t('새 레이어 추가 (선택 위에 기본 사각형)')} onClick={onAdd}>
+          {t('＋ 새')}
         </button>
         <button
-          className="mini" title="선택 레이어 복제 (같은 위치, 바로 위)"
+          className="mini" title={t('선택 레이어 복제 (같은 위치, 바로 위)')}
           onClick={onDuplicate} disabled={!selIds.length}
         >
-          ⧉ 복제
+          {t('⧉ 복제')}
         </button>
         <button
-          className="mini danger" title="선택 레이어 삭제"
+          className="mini danger" title={t('선택 레이어 삭제')}
           onClick={onRemove} disabled={!selIds.length}
         >
-          🗑 삭제
+          {t('🗑 삭제')}
         </button>
       </div>
         </>

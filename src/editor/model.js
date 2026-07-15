@@ -8,6 +8,7 @@ import {
   rotateFn,
   applyChainToD,
 } from './pathUtils'
+import { tr } from '../i18n'
 
 let counter = 0
 export function newId() {
@@ -27,7 +28,7 @@ const nameCounters = {}
 
 export function autoName(type) {
   nameCounters[type] = (nameCounters[type] || 0) + 1
-  return `${TYPE_NAMES[type] || type} ${nameCounters[type]}`
+  return `${tr(TYPE_NAMES[type] || type)} ${nameCounters[type]}`
 }
 
 export function createShape(type, geo = {}, style = {}) {
@@ -45,7 +46,7 @@ export function createShape(type, geo = {}, style = {}) {
   }
   if (type === 'text') {
     Object.assign(base, {
-      text: '텍스트',
+      text: tr('텍스트'),
       fontSize: 32,
       fontFamily: 'sans-serif',
       fontWeight: 'normal',

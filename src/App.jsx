@@ -2,6 +2,7 @@ import { useState } from 'react'
 import ConvertTab from './components/ConvertTab'
 import BatchTab from './components/BatchTab'
 import EditorTab from './editor/EditorTab'
+import { useT, LANGS } from './i18n'
 import { version } from '../package.json'
 import './App.css'
 
@@ -24,6 +25,7 @@ const CREDITS = [
 function App() {
   const [tab, setTab] = useState('convert')
   const [creditsOpen, setCreditsOpen] = useState(false)
+  const { t, lang, setLang } = useT()
 
   return (
     <div className="app">
@@ -32,41 +34,54 @@ function App() {
           SVG Studio <span className="version">v{version}</span>
         </h1>
         <nav className="tabs">
-          {TABS.map((t) => (
+          {TABS.map((tb) => (
             <button
-              key={t.id}
-              className={tab === t.id ? 'tab active' : 'tab'}
-              onClick={() => setTab(t.id)}
+              key={tb.id}
+              className={tab === tb.id ? 'tab active' : 'tab'}
+              onClick={() => setTab(tb.id)}
             >
-              {t.label}
+              {t(tb.label)}
             </button>
           ))}
         </nav>
+        <select
+          className="lang-select"
+          value={lang}
+          title={t('언어')}
+          aria-label={t('언어')}
+          onChange={(e) => setLang(e.target.value)}
+        >
+          {LANGS.map(([code, label]) => (
+            <option key={code} value={code}>{label}</option>
+          ))}
+        </select>
         <button className="tab credits-btn" onClick={() => setCreditsOpen(true)}>
-          오픈소스
+          {t('오픈소스')}
         </button>
       </header>
       <main className="app-main">
         {tab === 'convert' && <ConvertTab />}
         {tab === 'batch' && <BatchTab />}
+        {/* 편집기는 작업 내용을 잃지 않도록 항상 마운트해 두고 숨긴다.
+            숨어 있을 때 단축키가 먹지 않도록 active 를 넘긴다. */}
         <div style={{ display: tab === 'editor' ? 'contents' : 'none' }}>
-          <EditorTab />
+          <EditorTab active={tab === 'editor'} />
         </div>
       </main>
 
       {creditsOpen && (
         <div className="modal-backdrop" onClick={() => setCreditsOpen(false)}>
           <div className="modal credits-modal" onClick={(e) => e.stopPropagation()}>
-            <div className="panel-title">오픈소스 라이브러리</div>
+            <div className="panel-title">{t('오픈소스 라이브러리')}</div>
             <p className="muted small credits-intro">
-              이 앱은 아래 오픈소스 라이브러리로 만들어졌습니다. 감사합니다!
+              {t('이 앱은 아래 오픈소스 라이브러리로 만들어졌습니다. 감사합니다!')}
             </p>
             <table className="credits-table">
               <thead>
                 <tr>
-                  <th>라이브러리</th>
-                  <th>용도</th>
-                  <th>라이선스</th>
+                  <th>{t('라이브러리')}</th>
+                  <th>{t('용도')}</th>
+                  <th>{t('라이선스')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -75,14 +90,14 @@ function App() {
                     <td>
                       <a href={url} target="_blank" rel="noreferrer">{name}</a>
                     </td>
-                    <td>{use}</td>
+                    <td>{t(use)}</td>
                     <td>{lic}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
             <div className="prop-actions">
-              <button onClick={() => setCreditsOpen(false)}>닫기</button>
+              <button onClick={() => setCreditsOpen(false)}>{t('닫기')}</button>
             </div>
           </div>
         </div>

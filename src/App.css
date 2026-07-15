@@ -65,8 +65,14 @@
 }
 
 .credits-btn {
+  font-size: 12px;
+}
+
+/* 언어 선택 + 오픈소스 버튼을 헤더 오른쪽 끝으로 민다 */
+.lang-select {
   margin-left: auto;
   font-size: 12px;
+  padding: 5px 6px;
 }
 
 .credits-modal {
@@ -249,6 +255,7 @@ input[type='range'] {
   border: 2px dashed var(--border);
   border-radius: 10px;
   padding: 36px 16px;
+  margin-bottom: 18px;
   text-align: center;
   color: var(--muted);
   cursor: pointer;
@@ -305,14 +312,70 @@ input[type='range'] {
   margin-bottom: 8px;
 }
 
-.preview-box img {
-  max-width: 100%;
-  max-height: 380px;
+.preview-zoom {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 6px;
+}
+
+.preview-zoom .unit {
+  min-width: 44px;
+  text-align: center;
+}
+
+.preview-zoom .unit.dim {
+  margin-left: auto;
+  min-width: 0;
+}
+
+.preview-view {
+  display: flex;
+  height: 380px;
+  overflow: auto;
+  border-radius: 4px;
+  background: #1b1b1b;
+  touch-action: none;
+}
+
+.preview-view.grabbable {
+  cursor: grab;
+}
+
+.preview-view.grabbable:active {
+  cursor: grabbing;
+}
+
+/* margin:auto 로 중앙 정렬 — 확대해서 넘칠 때도 스크롤이 잘리지 않는다 */
+.preview-view img {
+  margin: auto;
   display: block;
-  margin: 0 auto;
+  flex: none;
   background:
     conic-gradient(#333 0 25%, #444 0 50%, #333 0 75%, #444 0) 0 0 / 16px 16px;
-  border-radius: 4px;
+}
+
+/* 원래 크기를 알기 전 임시 제약 (확정 후에는 인라인 width/height 가 적용된다) */
+.preview-view img.fitting {
+  max-width: 100%;
+  max-height: 100%;
+}
+
+/* 픽셀 필터 결과·고배율에서는 도트가 뭉개지지 않게 */
+.preview-view.pixelated img {
+  image-rendering: pixelated;
+}
+
+.palette-chips {
+  display: inline-flex;
+  gap: 2px;
+}
+
+.palette-chip {
+  width: 14px;
+  height: 14px;
+  border: 1px solid var(--border);
+  border-radius: 2px;
 }
 
 .pdf-result {
@@ -432,6 +495,11 @@ input[type='range'] {
   text-align: center;
   font-size: 12px;
   color: var(--muted);
+}
+
+.doc-name {
+  width: 130px;
+  font-size: 12px;
 }
 
 /* 파일 드롭다운 메뉴 */
@@ -659,6 +727,11 @@ input[type='range'] {
   flex-shrink: 0;
   color: var(--muted);
   font-size: 12px;
+}
+
+/* 변환/배치 옵션 라벨은 영어가 길어 접히므로 더 넓게 */
+.options-box .prop-row > label {
+  width: 88px;
 }
 
 .prop-row.four > label {

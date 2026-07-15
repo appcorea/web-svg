@@ -6,9 +6,12 @@ import {
   extForFormat, formatBytes,
 } from '../lib/convert'
 import {
-  TraceOptions, RasterOutOptions,
-  DEFAULT_TRACE, DEFAULT_RASTER_OUT, traceOptionsFrom,
+  TraceOptions, RasterOutOptions, PixelOptions, BgRemoveOptions, OutlineOptions,
+  DEFAULT_TRACE, DEFAULT_RASTER_OUT, DEFAULT_PIXEL, DEFAULT_BG_REMOVE, DEFAULT_OUTLINE,
+  traceOptionsFrom,
 } from './OptionControls'
+import PreviewBox from './PreviewBox'
+import { useT } from '../i18n'
 
 const MODES = [
   {
@@ -32,14 +35,25 @@ const MODES = [
     accept: '.svg,image/svg+xml,.png,.jpg,.jpeg,.gif,.bmp,.webp',
     match: isImageFile,
   },
+  {
+    id: 'pixelate',
+    label: '픽셀 필터',
+    desc: '이미지를 도트/레트로 스타일로 픽셀화해 일괄 변환 (샘플 미리보기로 확인하세요)',
+    accept: '.svg,image/svg+xml,.png,.jpg,.jpeg,.gif,.bmp,.webp',
+    match: isImageFile,
+  },
 ]
 
 export default function BatchTab() {
+  const { t } = useT()
   const [mode, setMode] = useState('toSvg')
   const [files, setFiles] = useState([])
   const [items, setItems] = useState([]) // {name, status, error}
   const [trace, setTrace] = useState(DEFAULT_TRACE)
   const [rasterOut, setRasterOut] = useState(DEFAULT_RASTER_OUT)
+  const [pixel, setPixel] = useState(DEFAULT_PIXEL)
+  const [bgRemove, setBgRemove] = useState(DEFAULT_BG_REMOVE)
+  const [outline, setOutline] = useState(DEFAULT_OUTLINE)
   const [busy, setBusy] = useState(false)
   const [sampleIdx, setSampleIdx] = useState(-1)
   const [preview, setPreview] = useState(null)
@@ -96,16 +110,24 @@ export default function BatchTab() {
 
   async function convertOne(file) {
     if (mode === 'toSvg') {
-      const svgstr = await rasterToSvg(file, traceOptionsFrom(trace))
+      const svgstr = await rasterToSvg(file, traceOptionsFrom(trace), { bgRemove, outline })
       return {
         blob: new Blob([svgstr], { type: 'image/svg+xml' }),
         name: file.name.replace(/\.[^.]+$/, '') + '.svg',
       }
     }
-    // toRaster(SVG 전용) / format(모든 이미지) 모두 imageToRaster 로 처리
-    const blob = await imageToRaster(file, rasterOut)
-    const ext = extForFormat(rasterOut.format)
-    return { blob, name: file.name.replace(/\.[^.]+$/, '') + '.' + ext }
+    // toRaster(SVG 전용) / format / pixelate 모두 imageToRaster 로 처리
+    const blob = await imageToRaster(file, {
+      ...rasterOut,
+      pixel: mode === 'pixelate' ? pixel : null,
+      bgRemove,
+      outline,
+    })
+    const suffix = mode === 'pixelate' ? '-pixel' : ''
+    return {
+      blob,
+      name: file.name.replace(/\.[^.]+$/, '') + suffix + '.' + extForFormat(rasterOut.format),
+    }
   }
 
   // 선택한 샘플 파일 하나만 현재 설정으로 변환해 미리보기
@@ -177,7 +199,11 @@ export default function BatchTab() {
     }
 
     const zipBlob = await zip.generateAsync({ type: 'blob' })
-    saveAs(zipBlob, mode === 'toSvg' ? 'converted-svg.zip' : 'converted-images.zip')
+    const zipName =
+      mode === 'toSvg' ? 'converted-svg.zip'
+        : mode === 'pixelate' ? 'pixelated-images.zip'
+        : 'converted-images.zip'
+    saveAs(zipBlob, zipName)
     setBusy(false)
   }
 
@@ -194,16 +220,16 @@ export default function BatchTab() {
             className={'seg-btn' + (mode === m.id ? ' active' : '')}
             onClick={() => switchMode(m.id)}
           >
-            {m.label}
+            {t(m.label)}
           </button>
         ))}
       </div>
-      <p className="hint">{modeInfo.desc}</p>
+      <p className="hint">{t(modeInfo.desc)}</p>
 
       <div className="actions">
-        <button onClick={() => fileInputRef.current?.click()}>파일 여러 개 선택</button>
-        <button onClick={() => folderInputRef.current?.click()}>폴더 선택</button>
-        <button onClick={clearAll} disabled={!files.length}>목록 비우기</button>
+        <button onClick={() => fileInputRef.current?.click()}>{t('파일 여러 개 선택')}</button>
+        <button onClick={() => folderInputRef.current?.click()}>{t('폴더 선택')}</button>
+        <button onClick={clearAll} disabled={!files.length}>{t('목록 비우기')}</button>
         <input
           ref={fileInputRef} type="file" multiple
           accept={modeInfo.accept}
@@ -223,16 +249,17 @@ export default function BatchTab() {
         />
       </div>
 
-      {mode === 'toSvg' ? (
-        <TraceOptions value={trace} onChange={setTrace} />
-      ) : (
-        <RasterOutOptions value={rasterOut} onChange={setRasterOut} />
-      )}
+      {mode === 'toSvg' && <TraceOptions value={trace} onChange={setTrace} />}
+      {mode === 'pixelate' && <PixelOptions value={pixel} onChange={setPixel} />}
+      {/* 배경 제거·테두리선은 모든 모드에 적용된다 (벡터화는 트레이싱 전에 처리) */}
+      <BgRemoveOptions value={bgRemove} onChange={setBgRemove} />
+      <OutlineOptions value={outline} onChange={setOutline} />
+      {mode !== 'toSvg' && <RasterOutOptions value={rasterOut} onChange={setRasterOut} />}
 
       {items.length > 0 && (
         <>
           <p className="hint">
-            파일을 클릭해 미리보기 샘플로 지정한 뒤, 설정을 조절하고 미리보기로 확인하세요
+            {t('파일을 클릭해 미리보기 샘플로 지정한 뒤, 설정을 조절하고 미리보기로 확인하세요')}
           </p>
           <div className="batch-list">
             {items.map((it, i) => (
@@ -242,24 +269,29 @@ export default function BatchTab() {
                   `batch-item batch-${it.status}` + (i === sampleIdx ? ' sample' : '')
                 }
                 onClick={() => setSampleIdx(i)}
-                title="클릭하면 미리보기 샘플로 지정"
+                title={t('클릭하면 미리보기 샘플로 지정')}
               >
                 <span className="batch-name">
                   {i === sampleIdx ? '👁 ' : ''}
                   {it.name}
                 </span>
                 <span className="batch-status">
-                  {it.status === 'pending' && '대기'}
-                  {it.status === 'processing' && '처리 중...'}
-                  {it.status === 'done' && '완료'}
-                  {it.status === 'error' && `실패: ${it.error}`}
+                  {it.status === 'pending' && t('대기')}
+                  {it.status === 'processing' && t('처리 중...')}
+                  {it.status === 'done' && t('완료')}
+                  {it.status === 'error' && t('실패: {err}', { err: it.error })}
                 </span>
               </div>
             ))}
           </div>
           <p className="summary">
-            총 {items.length}개 · 완료 {doneCount} · 실패 {errorCount}
-            {busy && ` · 진행률 ${Math.round(((doneCount + errorCount) / items.length) * 100)}%`}
+            {t('총 {n}개 · 완료 {done} · 실패 {err}', {
+              n: items.length, done: doneCount, err: errorCount,
+            })}
+            {busy &&
+              t(' · 진행률 {p}%', {
+                p: Math.round(((doneCount + errorCount) / items.length) * 100),
+              })}
           </p>
         </>
       )}
@@ -267,32 +299,37 @@ export default function BatchTab() {
       <div className="actions">
         <button onClick={runPreview} disabled={!sampleFile || previewBusy || busy}>
           {previewBusy
-            ? '미리보기 생성 중...'
-            : `설정 미리보기${sampleFile ? ` (${sampleFile.name})` : ''}`}
+            ? t('미리보기 생성 중...')
+            : sampleFile
+              ? t('설정 미리보기 ({name})', { name: sampleFile.name })
+              : t('설정 미리보기')}
         </button>
         <button className="primary" onClick={runBatch} disabled={!files.length || busy}>
-          {busy ? '변환 중...' : `전체 변환 후 ZIP 다운로드 (${files.length}개)`}
+          {busy ? t('변환 중...') : t('전체 변환 후 ZIP 다운로드 ({n}개)', { n: files.length })}
         </button>
       </div>
 
       {preview && (
         <div className="preview-row">
-          <div className="preview-box">
-            <div className="preview-label">
-              원본: {preview.origName} ({formatBytes(preview.origSize)})
-            </div>
-            <img src={preview.origUrl} alt="원본 미리보기" />
-          </div>
-          <div className="preview-box">
-            <div className="preview-label">
-              결과: {preview.name} ({formatBytes(preview.size)})
-            </div>
-            {preview.resultUrl ? (
-              <img src={preview.resultUrl} alt="변환 결과 미리보기" />
-            ) : (
-              <div className="pdf-result">📄 PDF — 전체 변환 후 ZIP에서 확인하세요</div>
-            )}
-          </div>
+          <PreviewBox
+            label={t('원본: {name} ({size})', {
+              name: preview.origName,
+              size: formatBytes(preview.origSize),
+            })}
+            src={preview.origUrl}
+            alt={t('원본 미리보기')}
+          />
+          <PreviewBox
+            label={t('결과: {name} ({size})', {
+              name: preview.name,
+              size: formatBytes(preview.size),
+            })}
+            src={preview.resultUrl}
+            alt={t('변환 결과 미리보기')}
+            pixelated={mode === 'pixelate'}
+          >
+            <div className="pdf-result">{t('📄 PDF — 전체 변환 후 ZIP에서 확인하세요')}</div>
+          </PreviewBox>
         </div>
       )}
     </div>

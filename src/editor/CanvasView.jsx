@@ -23,6 +23,7 @@ import {
   expandGroupIds,
 } from './model'
 import { isGradient, gradientId, fillPaint, linearCoords } from './gradients'
+import { useT } from '../i18n'
 
 const HANDLE_CURSORS = {
   nw: 'nwse-resize',
@@ -241,8 +242,9 @@ function PenPreview({ draft, k }) {
 
 export default function CanvasView({
   doc, onChange, selIds, setSelIds, tool, setTool,
-  nodeSel, setNodeSel, view, setView, onSize, onStatus, penApiRef,
+  nodeSel, setNodeSel, view, setView, onSize, onStatus, penApiRef, active = true,
 }) {
+  const { t } = useT()
   const wrapRef = useRef(null)
   const svgRef = useRef(null)
   const dragRef = useRef(null)
@@ -317,6 +319,10 @@ export default function CanvasView({
   useEffect(() => {
     const isTyping = (e) =>
       /^(input|textarea|select)$/i.test(e.target.tagName) || e.target.isContentEditable
+    if (!active) {
+      setSpaceHeld(false)
+      return
+    }
     const down = (e) => {
       if (e.code === 'Space' && !isTyping(e)) {
         setSpaceHeld(true)
@@ -332,7 +338,7 @@ export default function CanvasView({
       window.removeEventListener('keydown', down)
       window.removeEventListener('keyup', up)
     }
-  }, [])
+  }, [active])
 
   // ---- 펜 포인트 언두/리두 ----
   const penRedoRef = useRef([])
@@ -378,7 +384,7 @@ export default function CanvasView({
   }
 
   useEffect(() => {
-    if (!penDraft) return
+    if (!penDraft || !active) return
     const onKey = (e) => {
       if (e.key === 'Enter') {
         e.preventDefault()
@@ -391,7 +397,7 @@ export default function CanvasView({
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [penDraft == null])
+  }, [penDraft == null, active])
 
   useEffect(() => {
     if (tool !== 'pen' && penDraftRef.current) finalizePen(false)
@@ -412,8 +418,8 @@ export default function CanvasView({
       line: 'L 선 — 드래그로 그리기 (Shift=45° 스냅)',
       text: 'T 텍스트 — 캔버스를 클릭해 추가, 우측 패널에서 내용 수정',
     }
-    onStatus?.(hints[tool] || '')
-  }, [tool, onStatus])
+    onStatus?.(hints[tool] ? t(hints[tool]) : '')
+  }, [tool, onStatus, t])
 
   // ---- 도형 수정 헬퍼 ----
   function replaceShapes(base, replaced, opts) {
@@ -521,7 +527,7 @@ export default function CanvasView({
           setSelIds([hitId])
           setNodeSel([])
           if (shape.type !== 'path') {
-            onStatus?.('앵커 편집은 패스만 가능합니다 — 우측 패널의 "패스로 변환"을 사용하세요')
+            onStatus?.(t('앵커 편집은 패스만 가능합니다 — 우측 패널의 "패스로 변환"을 사용하세요'))
           }
         }
       }
@@ -561,7 +567,7 @@ export default function CanvasView({
           setSelIds([hitId])
           setNodeSel([])
           if (shape.type !== 'path') {
-            onStatus?.('노드 편집은 패스만 가능합니다 — 우측 패널의 "패스로 변환"을 사용하세요')
+            onStatus?.(t('노드 편집은 패스만 가능합니다 — 우측 패널의 "패스로 변환"을 사용하세요'))
           }
         }
         return
